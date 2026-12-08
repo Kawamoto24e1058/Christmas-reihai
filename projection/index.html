@@ -1,0 +1,1868 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chapel Projection</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden;font-family:-apple-system,"Hiragino Sans","Yu Gothic",sans-serif}
+  body.show{cursor:none}
+  body.menu{cursor:default}
+  #stage{position:absolute;left:0;top:0;transform-origin:0 0;}
+  #ui{position:absolute;left:0;top:0;pointer-events:none}
+  button{font-family:inherit}
+
+  /* ---- 起動メニュー ---- */
+  #start{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.55);z-index:10}
+  body.menu #start{display:flex}
+  .card{background:#171a24;color:#eef;border:1px solid #3a3f55;border-radius:16px;padding:26px 30px;width:min(520px,calc(100% - 40px));box-shadow:0 10px 40px rgba(0,0,0,.6)}
+  .card h1{font-size:20px;margin:0 0 6px}
+  .card p{margin:6px 0;line-height:1.7;color:#c9cbe0;font-size:14px}
+  .step-btn{display:flex;align-items:center;gap:14px;width:100%;text-align:left;margin:10px 0;padding:14px 16px;border-radius:12px;border:1px solid #4a5170;background:#232838;color:#eef;cursor:pointer;font-size:15px}
+  .step-btn:hover{background:#2e3550}
+  .step-btn .num{flex:none;width:30px;height:30px;border-radius:50%;background:#3b4466;display:flex;align-items:center;justify-content:center;font-weight:700}
+  .step-btn small{display:block;color:#9aa0b8;font-size:12px;margin-top:2px}
+  .step-btn.primary{background:#3c4fb0;border-color:#6b7cff}
+  .step-btn.primary .num{background:#6b7cff}
+  .status{font-size:12.5px;color:#9aa0b8;margin-top:10px}
+  .ok{color:#7ee2a0}.warn{color:#ffcf6a}
+
+  /* ---- 設定ガイド ---- */
+  #panel{position:absolute;left:16px;top:16px;width:340px;max-height:calc(100% - 32px);overflow:auto;display:none;z-index:6;
+    background:rgba(20,22,32,.95);color:#eef;border:1px solid #3a3f55;border-radius:14px;padding:16px 18px;font-size:13.5px;line-height:1.7}
+  #panel.right{left:auto;right:16px}
+  body.calib #panel{display:block}
+  body.calib{cursor:default}
+  #panel .prog{display:flex;gap:6px;margin-bottom:10px}
+  #panel .prog span{flex:1;height:5px;border-radius:3px;background:#363c55}
+  #panel .prog span.done{background:#6b7cff}
+  #panel .stepno{color:#9fb4ff;font-size:12px}
+  #panel h2{font-size:17px;margin:2px 0 8px}
+  #panel p{margin:6px 0;color:#d4d6e6}
+  #panel .tip{background:#262b3e;border-radius:8px;padding:8px 10px;color:#c8cbe0;font-size:12.5px;margin:8px 0}
+  #panel button{background:#2b3044;color:#eef;border:1px solid #4a5170;border-radius:8px;padding:7px 11px;margin:3px 3px 3px 0;font-size:13px;cursor:pointer}
+  #panel button:hover{background:#3b4260}
+  #panel button.primary{background:#3c4fb0;border-color:#6b7cff}
+  #panel label{display:block;margin:10px 0 2px}
+  #panel input[type=range]{width:100%}
+  #panel .sel{color:#ffd56a;font-weight:700}
+  #panel .nav{display:flex;justify-content:space-between;margin-top:14px;border-top:1px solid #333a52;padding-top:12px}
+  #panel .pad{display:grid;grid-template-columns:repeat(3,46px);grid-template-rows:repeat(3,38px);gap:4px;margin:6px 0}
+  #panel .pad button{margin:0;padding:0;font-size:16px}
+  #panel .sw{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+  #panel .small{font-size:12px;color:#9aa0b8}
+  #panel .row{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+
+  #hud{position:absolute;left:12px;bottom:10px;color:rgba(255,255,255,.55);font-size:13px;display:none;pointer-events:none}
+  body.hud #hud{display:block}
+  #toast{position:absolute;left:50%;top:20px;transform:translateX(-50%);background:rgba(30,34,50,.95);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;display:none;z-index:20}
+</style>
+</head>
+<body class="menu">
+<canvas id="stage"></canvas>
+<canvas id="ui"></canvas>
+<div id="hud"></div>
+<div id="toast"></div>
+
+<div id="start">
+  <div class="card">
+    <h1>クリスマス燭火礼拝 プロジェクション</h1>
+    <p>この画面を<b>プロジェクターに映した状態</b>で、上から順に進めてください。</p>
+    <button class="step-btn" id="sFull"><span class="num">1</span><span>全画面にする<small>このウィンドウをプロジェクター側の画面に移してから押します</small></span></button>
+    <button class="step-btn" id="sSetup"><span class="num">2</span><span>映す位置を壁に合わせる<small>5つのステップで案内します（初回・会場で1回だけ）</small></span></button>
+    <button class="step-btn primary" id="sShow"><span class="num">3</span><span>本番を始める<small>手元用の「操作パネル」が別ウィンドウで開きます</small></span></button>
+    <div class="status" id="sStatus"></div>
+  </div>
+</div>
+
+<div id="panel"></div>
+
+<script>
+"use strict";
+/* =========================================================
+   基本設定
+   ========================================================= */
+const W = 1000, H = 1800;                 // 壁の論理座標（縦長）
+const params = new URLSearchParams(location.search);
+const RES = Math.max(0.3, Math.min(1.5, parseFloat(params.get('res')) || 0.75)); // 描画解像度倍率
+const TAU = Math.PI * 2;
+const STORE_KEY = 'chapelProjection.v1';
+
+const stage = document.getElementById('stage');
+stage.width = Math.round(W * RES); stage.height = Math.round(H * RES);
+stage.style.width = W + 'px'; stage.style.height = H + 'px';
+const sctx = stage.getContext('2d');
+const ui = document.getElementById('ui');
+const uctx = ui.getContext('2d');
+const $ = id => document.getElementById(id);
+
+function makeBuf() {
+  const c = document.createElement('canvas');
+  c.width = stage.width; c.height = stage.height;
+  return c;
+}
+
+/* =========================================================
+   設定（キャリブレーション）
+   ========================================================= */
+function defaultCorners() {
+  const vw = innerWidth, vh = innerHeight;
+  const s = Math.min(vw / W, vh / H) * 0.9;
+  const w = W * s, h = H * s, x0 = (vw - w) / 2, y0 = (vh - h) / 2;
+  return [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]];
+}
+function defaultConfig() {
+  return {
+    corners: defaultCorners(),
+    mask: [[0, H], [0, 335], [500, 0], [1000, 335], [1000, H]],
+    windows: [{ x: 480, y: 340, r: 120 }],
+    cross: { x: 470, y: 900 },
+    star: { x: 470, y: 600 },
+    manger: { x: 480, y: 1730 },
+    feather: 8, brightness: 0.85, fade: 2.5, configured: false,
+  };
+}
+let CFG;
+try { CFG = Object.assign(defaultConfig(), JSON.parse(localStorage.getItem(STORE_KEY) || 'null') || {}); }
+catch (e) { CFG = defaultConfig(); }
+function saveConfig() { try { localStorage.setItem(STORE_KEY, JSON.stringify(CFG)); } catch (e) {} }
+
+/* ---- 射影変換（ホモグラフィ） ---- */
+function solve8(A, b) {
+  const n = 8;
+  for (let i = 0; i < n; i++) {
+    let m = i;
+    for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[m][i])) m = r;
+    [A[i], A[m]] = [A[m], A[i]]; [b[i], b[m]] = [b[m], b[i]];
+    for (let r = i + 1; r < n; r++) {
+      const f = A[r][i] / A[i][i];
+      for (let c = i; c < n; c++) A[r][c] -= f * A[i][c];
+      b[r] -= f * b[i];
+    }
+  }
+  const x = new Array(n);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = b[i];
+    for (let c = i + 1; c < n; c++) s -= A[i][c] * x[c];
+    x[i] = s / A[i][i];
+  }
+  return x;
+}
+function homography(src, dst) {
+  const A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -x * u, -y * u]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -x * v, -y * v]); b.push(v);
+  }
+  return [...solve8(A, b), 1];
+}
+function applyH(h, x, y) {
+  const w = h[6] * x + h[7] * y + h[8];
+  return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w];
+}
+function invH(m) {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
+  const G = b * f - c * e, Hh = -(a * f - c * d), I = a * e - b * d;
+  const det = a * A + b * B + c * C;
+  return [A / det, D / det, G / det, B / det, E / det, Hh / det, C / det, F / det, I / det];
+}
+let HM = null, HMi = null;
+function updateWarp() {
+  HM = homography([[0, 0], [W, 0], [W, H], [0, H]], CFG.corners);
+  HMi = invH(HM);
+  const h = HM;
+  stage.style.transform = `matrix3d(${h[0]},${h[3]},0,${h[6]},${h[1]},${h[4]},0,${h[7]},0,0,1,0,${h[2]},${h[5]},0,${h[8]})`;
+}
+
+/* ---- マスク ---- */
+const maskCanvas = makeBuf();
+function rebuildMask() {
+  const tmp = makeBuf(), t = tmp.getContext('2d');
+  t.setTransform(RES, 0, 0, RES, 0, 0);
+  t.fillStyle = '#fff';
+  t.beginPath();
+  CFG.mask.forEach(([x, y], i) => i ? t.lineTo(x, y) : t.moveTo(x, y));
+  t.closePath(); t.fill();
+  t.globalCompositeOperation = 'destination-out';
+  for (const w of CFG.windows) { t.beginPath(); t.arc(w.x, w.y, w.r, 0, TAU); t.fill(); }
+  const m = maskCanvas.getContext('2d');
+  m.setTransform(1, 0, 0, 1, 0, 0);
+  m.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+  m.filter = CFG.feather > 0 ? `blur(${CFG.feather * RES}px)` : 'none';
+  m.drawImage(tmp, 0, 0);
+  m.filter = 'none';
+}
+
+/* =========================================================
+   描画ユーティリティ
+   ========================================================= */
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = x => { x = clamp(x); return x * x * (3 - 2 * x); };
+const lerp = (a, b, k) => a + (b - a) * k;
+const mixc = (c1, c2, k) => c1.map((v, i) => Math.round(lerp(v, c2[i], k)));
+function rnd(seed) {
+  let s = (seed * 2654435761) >>> 0 || 1;
+  return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+}
+const R = rnd(Date.now() % 100000);
+
+function vgrad(ctx, stops) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  for (const [o, c] of stops) g.addColorStop(o, `rgb(${c})`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  return g;
+}
+function glow(ctx, x, y, r, rgb, a) {
+  if (a <= 0 || r <= 0) return;
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(${rgb},${a})`);
+  g.addColorStop(0.4, `rgba(${rgb},${a * 0.35})`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g; ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+}
+const spriteCache = {};
+function sprite(rgb) {
+  const k = rgb.join();
+  if (spriteCache[k]) return spriteCache[k];
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.12, `rgba(${rgb},.95)`);
+  g.addColorStop(0.4, `rgba(${rgb},.28)`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  return spriteCache[k] = c;
+}
+function dot(ctx, x, y, r, rgb, a) {
+  if (a <= 0) return;
+  ctx.globalAlpha = clamp(a);
+  ctx.drawImage(sprite(rgb), x - r, y - r, 2 * r, 2 * r);
+  ctx.globalAlpha = 1;
+}
+function makeStars(n, seed, yMax = H * 0.8) {
+  const r = rnd(seed);
+  return Array.from({ length: n }, () => ({
+    x: r() * W, y: Math.pow(r(), 1.25) * yMax, s: 2 + r() * r() * 9, p: r() * TAU, f: 0.4 + r() * 2.2,
+  }));
+}
+function drawStars(ctx, stars, t, a = 1) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const s of stars) {
+    const tw = 0.5 + 0.5 * Math.sin(t * s.f + s.p);
+    dot(ctx, s.x, s.y, s.s * (0.8 + 0.4 * tw), [200, 220, 255], a * (0.35 + 0.65 * tw));
+  }
+  ctx.restore();
+}
+function bigStar(ctx, x, y, size, t, a = 1) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  glow(ctx, x, y, size * 9, [255, 236, 190], 0.22 * a);
+  const pulse = 1 + 0.07 * Math.sin(t * 1.6);
+  const spikes = [[0, -1, 3], [0, 1, 7], [-1, 0, 3.6], [1, 0, 3.6], [.71, .71, 1.4], [-.71, .71, 1.4], [.71, -.71, 1.4], [-.71, -.71, 1.4]];
+  for (const [dx, dy, L] of spikes) {
+    const len = size * L * pulse * 2, ex = x + dx * len, ey = y + dy * len;
+    const g = ctx.createLinearGradient(x, y, ex, ey);
+    g.addColorStop(0, `rgba(255,255,245,${0.95 * a})`);
+    g.addColorStop(1, 'rgba(255,240,200,0)');
+    ctx.strokeStyle = g; ctx.lineWidth = size * 0.22; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, ey); ctx.stroke();
+  }
+  dot(ctx, x, y, size * 2.2, [255, 250, 230], a);
+  ctx.restore();
+}
+function rays(ctx, cx, cy, n, len, rot, rgb, a, spread = 0.05) {
+  if (a <= 0 || len <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, len);
+  g.addColorStop(0, `rgba(${rgb},${a})`); g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g; ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const th = rot + i * TAU / n, sp = spread * (0.6 + 0.4 * Math.sin(i * 7.3));
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(th - sp) * len, cy + Math.sin(th - sp) * len);
+    ctx.lineTo(cx + Math.cos(th + sp) * len, cy + Math.sin(th + sp) * len);
+    ctx.closePath();
+  }
+  ctx.fill(); ctx.restore();
+}
+function beam(ctx, a, b, w0, w1, rgb, al) {
+  if (al <= 0) return;
+  const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, nx = -dy / L, ny = dx / L;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const [k, f] of [[1, 0.35], [0.6, 0.45], [0.25, 0.6]]) {
+    const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
+    g.addColorStop(0, `rgba(${rgb},${al * f})`); g.addColorStop(1, `rgba(${rgb},${al * f * 0.5})`);
+    ctx.fillStyle = g; ctx.beginPath();
+    ctx.moveTo(a.x + nx * w0 * k / 2, a.y + ny * w0 * k / 2);
+    ctx.lineTo(b.x + nx * w1 * k / 2, b.y + ny * w1 * k / 2);
+    ctx.lineTo(b.x - nx * w1 * k / 2, b.y - ny * w1 * k / 2);
+    ctx.lineTo(a.x - nx * w0 * k / 2, a.y - ny * w0 * k / 2);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+function ridge(baseY, amp, seed, freq = 1) {
+  const r = rnd(seed), p = [r() * TAU, r() * TAU, r() * TAU];
+  return x => baseY - amp * (0.5 * Math.sin(x * 0.004 * freq + p[0]) + 0.3 * Math.sin(x * 0.011 * freq + p[1]) + 0.2 * Math.sin(x * 0.023 * freq + p[2]));
+}
+function drawRidge(ctx, yAt, fill) {
+  ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x = 0; x <= W; x += 10) ctx.lineTo(x, yAt(x));
+  ctx.lineTo(W, H); ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+}
+/* 家並み（ナザレ・ベツレヘム） */
+function makeTown(seed, baseY) {
+  const r = rnd(seed), houses = [], wins = [];
+  let x = -20;
+  while (x < W + 20) {
+    const w = 60 + r() * 90, h = 50 + r() * 120, y = baseY - h + (r() - 0.5) * 30;
+    houses.push({ x, y, w, dome: r() < 0.3 });
+    const nw = Math.floor(r() * 3);
+    for (let k = 0; k < nw; k++) wins.push({ x: x + 12 + r() * (w - 24), y: y + 18 + r() * Math.max(10, h - 40), ph: r() * TAU, off: r() });
+    x += w - 5 + r() * 10;
+  }
+  return { houses, wins };
+}
+function drawTown(ctx, town, fill, winA, t, offAfter = 99) {
+  ctx.fillStyle = fill;
+  for (const h of town.houses) {
+    ctx.fillRect(h.x, h.y, h.w, H - h.y);
+    if (h.dome) { ctx.beginPath(); ctx.arc(h.x + h.w / 2, h.y, h.w * 0.32, Math.PI, 0); ctx.fill(); }
+  }
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const w of town.wins) {
+    const a = winA * (0.75 + 0.25 * Math.sin(t * 1.5 + w.ph)) * (1 - ease((t - offAfter - w.off * 10) / 2));
+    if (a <= 0) continue;
+    ctx.fillStyle = `rgba(255,190,110,${a})`; ctx.fillRect(w.x - 5, w.y - 7, 10, 14);
+    dot(ctx, w.x, w.y, 20, [255, 190, 110], a * 0.5);
+  }
+  ctx.restore();
+}
+function sheep(ctx, x, y, s, a) {
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = 'rgb(190,195,215)';
+  for (const [dx, dy, r] of [[-8, 0, 9], [0, -4, 10], [9, 0, 9], [0, 3, 9]]) { ctx.beginPath(); ctx.arc(dx, dy, r, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = 'rgb(40,42,60)'; ctx.beginPath(); ctx.ellipse(18, -2, 5, 4, 0.3, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+function dove(ctx, x, y, s, flap, a) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-0.35); ctx.scale(s, s);
+  ctx.globalAlpha = a; ctx.fillStyle = 'rgb(255,253,245)';
+  ctx.beginPath(); ctx.ellipse(0, 0, 22, 8, -0.15, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(21, -5, 6.5, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(27, -5); ctx.lineTo(33, -3); ctx.lineTo(27, -2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-17, 0); ctx.lineTo(-38, -7); ctx.lineTo(-36, 9); ctx.closePath(); ctx.fill();
+  const wy = -42 * flap;
+  ctx.beginPath(); ctx.moveTo(-8, -3); ctx.quadraticCurveTo(-18, wy * 0.5 - 8, -34, wy - 4);
+  ctx.quadraticCurveTo(-2, wy * 0.35 - 6, 12, -4); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+/* 天使の翼（光の羽根） */
+function wings(ctx, x, y, s, a, t) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 11; i++) {
+      const th = 1.25 - i * 0.17 + Math.sin(t * 0.8 + i * 0.4) * 0.03;
+      const len = s * (0.55 + 0.45 * Math.sin((i + 1) / 12 * Math.PI));
+      const ex = x + side * Math.cos(th) * len, ey = y - Math.sin(th) * len;
+      const cx = x + side * Math.cos(th + 0.35) * len * 0.55, cy = y - Math.sin(th + 0.35) * len * 0.55 - 20;
+      for (const [lw, al] of [[14, 0.08], [3, 0.45]]) {
+        ctx.strokeStyle = `rgba(255,250,240,${al * a})`; ctx.lineWidth = lw;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(cx, cy, ex, ey); ctx.stroke();
+      }
+      dot(ctx, ex, ey, 10, WHITE, 0.6 * a);
+    }
+  }
+  ctx.restore();
+}
+function flower(ctx, x, y, r, n, rgb, open, rot, a) {
+  if (open <= 0) return;
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot);
+  ctx.globalCompositeOperation = 'lighter';
+  dot(ctx, 0, 0, r * 2.2 * open, rgb, 0.35 * a);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 0.8 * a;
+  for (let i = 0; i < n; i++) {
+    ctx.rotate(TAU / n);
+    const g = ctx.createLinearGradient(0, 0, 0, -r * open);
+    g.addColorStop(0, `rgba(${rgb},.95)`); g.addColorStop(1, 'rgba(255,255,255,.9)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(0, -r * 0.5 * open, r * 0.24 * (0.4 + 0.6 * open), r * 0.5 * open, 0, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = a; ctx.fillStyle = 'rgb(255,214,120)';
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.14 * open, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+function music(ctx, t, a, yC, amp = 70, groups = 2) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let g = 0; g < groups; g++) {
+    const yb = yC + g * 300;
+    const Y = (x, k) => yb + k * 15 + Math.sin(x * 0.005 + t * 0.5 + g * 2) * amp + Math.sin(x * 0.013 - t * 0.3 + g) * amp * 0.3;
+    ctx.strokeStyle = `rgba(255,222,160,${0.2 * a})`; ctx.lineWidth = 1.8;
+    for (let k = 0; k < 5; k++) {
+      ctx.beginPath();
+      for (let x = -20; x <= W + 20; x += 20) x === -20 ? ctx.moveTo(x, Y(x, k)) : ctx.lineTo(x, Y(x, k));
+      ctx.stroke();
+    }
+    for (let n = 0; n < 8; n++) {
+      const span = W + 120, dir = g % 2 ? 1 : -1;
+      const x = (((n * 163 + t * 55 * dir) % span) + span) % span - 60, k = (n * 3 + g) % 5;
+      dot(ctx, x, Y(x, k), 16, [255, 230, 170], 0.85 * a);
+    }
+  }
+  ctx.restore();
+}
+/* 劇の小道具：べっこうの櫛・懐中時計・時計の鎖 */
+function comb(ctx, x, y, s, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.globalAlpha = a;
+  ctx.globalCompositeOperation = 'lighter';
+  dot(ctx, 0, 0, 110, [255, 180, 100], 0.35);
+  ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(210,140,70,.75)'; ctx.strokeStyle = 'rgba(255,220,160,.95)'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-55, 0); ctx.quadraticCurveTo(0, -46, 55, 0); ctx.lineTo(55, 10); ctx.quadraticCurveTo(0, -30, -55, 10); ctx.closePath(); ctx.fill(); ctx.stroke();
+  for (let i = -9; i <= 9; i++) {
+    const tx = i * 5.6, ty = 10 - 20 * (1 - (tx / 55) ** 2) + 10;
+    ctx.beginPath(); ctx.moveTo(tx, ty - 6); ctx.lineTo(tx, ty + 30); ctx.stroke();
+  }
+  for (const gx of [-28, 0, 28]) dot(ctx, gx, -16 + Math.abs(gx) * 0.3, 9, [255, 240, 220], a);
+  ctx.restore();
+}
+function watch(ctx, x, y, s, a, t) {
+  if (a <= 0) return;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.globalCompositeOperation = 'lighter';
+  dot(ctx, 0, 0, 120, [255, 210, 120], 0.35 * a);
+  ctx.globalAlpha = a; ctx.strokeStyle = 'rgba(255,220,140,.95)'; ctx.fillStyle = 'rgba(80,60,30,.5)';
+  ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(0, 0, 44, 0, TAU); ctx.fill(); ctx.stroke();
+  ctx.lineWidth = 4; ctx.strokeRect(-6, -58, 12, 10); ctx.beginPath(); ctx.arc(0, -64, 7, 0, TAU); ctx.stroke();
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 12; i++) { const th = i * TAU / 12; ctx.beginPath(); ctx.moveTo(Math.cos(th) * 34, Math.sin(th) * 34); ctx.lineTo(Math.cos(th) * 40, Math.sin(th) * 40); ctx.stroke(); }
+  ctx.lineWidth = 3; ctx.lineCap = 'round';
+  const m = t * 0.3, hh = t * 0.025;
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.sin(m) * 30, -Math.cos(m) * 30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.sin(hh) * 20, -Math.cos(hh) * 20); ctx.stroke();
+  ctx.restore();
+}
+function chain(ctx, x0, x1, y, sag, t, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const n = 34;
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, x = lerp(x0, x1, u), yy = y + sag * 4 * u * (1 - u);
+    const glint = Math.max(0, Math.sin(u * 9 - t * 2.2)) ** 6;
+    ctx.save(); ctx.translate(x, yy); ctx.rotate(i % 2 ? 0.6 : -0.6 + Math.atan2(sag * 4 * (1 - 2 * u), x1 - x0));
+    ctx.strokeStyle = `rgba(255,214,130,${0.85 * a})`; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(0, 0, 9, 5, 0, 0, TAU); ctx.stroke();
+    ctx.restore();
+    dot(ctx, x, yy, 10 + 22 * glint, GOLD, (0.25 + 0.75 * glint) * a);
+  }
+  ctx.restore();
+}
+
+/* ---- パーティクル ---- */
+class Particles {
+  constructor() { this.p = []; }
+  add(o) { this.p.push(Object.assign({ age: 0, vx: 0, vy: 0, g: 0, drag: 0, a: 1, r: 6, rgb: [255, 240, 210], life: 3, tw: 0 }, o)); }
+  update(dt) {
+    for (const q of this.p) {
+      q.age += dt;
+      if (q.drag) { const d = Math.pow(1 - q.drag, dt * 60); q.vx *= d; q.vy *= d; }
+      q.vy += q.g * dt;
+      q.x += q.vx * dt; q.y += q.vy * dt;
+      if (q.sway) q.x += Math.sin(q.age * q.sway + q.ph) * 0.4;
+    }
+    this.p = this.p.filter(q => q.age < q.life);
+  }
+  draw(ctx, mul = 1) {
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (const q of this.p) {
+      const k = q.age / q.life;
+      let a = q.a * Math.min(1, k * 6) * (1 - k);
+      if (q.tw) a *= 0.55 + 0.45 * Math.sin(q.age * q.tw + (q.ph || 0));
+      dot(ctx, q.x, q.y, q.r, q.rgb, a * mul);
+    }
+    ctx.restore();
+  }
+}
+const GOLD = [255, 210, 120], WARM = [255, 190, 110], WHITE = [255, 248, 235], ROSE = [255, 160, 170], SKY = [150, 190, 255];
+const pick = arr => arr[Math.floor(R() * arr.length)];
+/* 雪を降らせる（劇用） */
+function snow(ps, dt, rate, state) {
+  state.acc = (state.acc || 0) + dt * rate;
+  while (state.acc > 1) { state.acc--; ps.add({ x: R() * W, y: -10, vy: 30 + R() * 40, life: 60, r: 4 + R() * 6, a: 0.75, sway: 0.9, ph: R() * TAU, rgb: [235, 240, 255] }); }
+  ps.update(dt);
+}
+
+/* 位置の基準（設定で動かせる） */
+const P = {
+  get cross() { return CFG.cross; },
+  get star() { return CFG.star; },
+  get manger() { return CFG.manger; },
+};
+
+/* =========================================================
+   シーン
+   ========================================================= */
+function nightSky(ctx, k = 0) {
+  return vgrad(ctx, [[0, mixc([1, 3, 12], [3, 6, 20], k)], [0.55, mixc([6, 14, 40], [10, 20, 52], k)], [1, mixc([18, 16, 42], [26, 22, 56], k)]]);
+}
+
+const Scenes = {
+  black: () => ({ draw(ctx) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); } }),
+
+  /* 待機：静かな夜空 */
+  ambient: (level = 0.6) => {
+    const stars = makeStars(200, 11);
+    return {
+      draw(ctx, t) {
+        nightSky(ctx);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 3; i++) {
+          glow(ctx, W * (0.5 + 0.35 * Math.sin(t * 0.03 + i * 2.1)), H * (0.35 + 0.3 * Math.sin(t * 0.021 + i * 1.3)), 650, [40, 70, 170], 0.13);
+        }
+        ctx.restore();
+        drawStars(ctx, stars, t, 0.8);
+        ctx.fillStyle = `rgba(0,0,0,${1 - level})`; ctx.fillRect(0, 0, W, H);
+      },
+    };
+  },
+
+  /* ===================== 朗読 ===================== */
+
+  /* 入祭唱 マリヤの賛歌「わたしの魂は主をあがめ」 */
+  magnificat: () => {
+    const stars = makeStars(160, 50), motes = new Particles(); let acc = 0;
+    return {
+      dim: 0.75,
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [6, 12, 40]], [0.6, [20, 40, 90]], [1, [40, 60, 110]]]);
+        drawStars(ctx, stars, t, 0.5);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 5; i++) {   // 立ちのぼる賛美の光
+          const x = W * (0.15 + 0.175 * i) + Math.sin(t * 0.2 + i) * 30, al = 0.1 * (0.6 + 0.4 * Math.sin(t * 0.5 + i * 1.3)) * ease(t / 5);
+          const g = ctx.createLinearGradient(0, H, 0, 0);
+          g.addColorStop(0, `rgba(200,220,255,${al})`); g.addColorStop(1, 'rgba(200,220,255,0)');
+          ctx.fillStyle = g; ctx.fillRect(x - 50, 0, 100, H);
+        }
+        glow(ctx, P.cross.x, P.cross.y, 600, [210, 225, 255], 0.3 * ease(t / 6));
+        ctx.restore();
+        acc += dt * 6;
+        while (acc > 1) { acc--; motes.add({ x: R() * W, y: H + 10, vy: -(20 + R() * 35), life: 50, r: 4 + R() * 5, a: 0.7, sway: 0.6, ph: R() * TAU, rgb: [220, 230, 255] }); }
+        motes.update(dt); motes.draw(ctx);
+      },
+    };
+  },
+
+  /* 第1日課 イザヤ9:5-6 戦いの靴と衣は焼かれ、ひとりのみどりごが与えられた（平和の君） */
+  isaiah: () => {
+    const embers = new Particles(); let acc = 0;
+    return {
+      dim: 0.75,
+      draw(ctx, t, dt) {
+        const p = ease((t - 3) / 14), c = P.cross;
+        vgrad(ctx, [[0, mixc([4, 3, 8], [30, 40, 90], p)], [0.6, mixc([14, 6, 8], [90, 80, 120], p)], [1, mixc([40, 12, 6], [200, 150, 110], p)]]);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, W / 2, H + 100, 900, [255, 110, 40], 0.45 * (1 - p * 0.7));
+        glow(ctx, c.x, c.y, 300 + 900 * p, [255, 240, 200], 0.6 * p);
+        ctx.restore();
+        rays(ctx, c.x, c.y, 24, 1700 * p, t * 0.03, [255, 235, 190], 0.2 * p, 0.04);
+        acc += dt * 14 * (1 - p * 0.6);
+        while (acc > 1) { acc--; embers.add({ x: R() * W, y: H + 10, vy: -(80 + R() * 140), vx: (R() - 0.5) * 40, life: 9, r: 3 + R() * 5, a: 0.9, sway: 2, ph: R() * TAU, rgb: pick([[255, 140, 60], [255, 190, 90], [255, 100, 40]]), tw: 14 }); }
+        embers.update(dt); embers.draw(ctx);
+      },
+    };
+  },
+
+  /* 第2日課 ルカ1:26-38 受胎告知 天使ガブリエルがナザレのマリアに */
+  annunciation: () => {
+    const stars = makeStars(180, 52), town = makeTown(53, H * 0.9), feathers = new Particles(); let acc = 0;
+    return {
+      dim: 0.8,
+      draw(ctx, t, dt) {
+        const c = P.cross, a = ease((t - 1) / 8);
+        vgrad(ctx, [[0, [4, 8, 28]], [0.6, [14, 26, 66]], [1, [30, 40, 80]]]);
+        drawStars(ctx, stars, t, 0.7);
+        const g = ctx.createLinearGradient(0, 0, 0, c.y);   // 天から降りる光の柱
+        g.addColorStop(0, `rgba(255,250,235,${0.25 * a})`); g.addColorStop(1, 'rgba(255,250,235,0)');
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = g; ctx.fillRect(c.x - 90, 0, 180, c.y + 200);
+        glow(ctx, c.x, c.y - 40, 520, [235, 240, 255], 0.5 * a);
+        ctx.restore();
+        wings(ctx, c.x, c.y - 30, 380, a, t);
+        drawTown(ctx, town, 'rgb(6,8,20)', 0.7, t);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, P.manger.x, H * 0.86, 260, [190, 210, 255], 0.45 * a);   // マリアの家に届く光
+        ctx.restore();
+        acc += dt * 3 * a;
+        while (acc > 1) { acc--; feathers.add({ x: c.x + (R() - 0.5) * 700, y: c.y - 200 + R() * 200, vy: 25 + R() * 25, life: 20, r: 6 + R() * 6, a: 0.8, sway: 1.2, ph: R() * TAU, rgb: WHITE }); }
+        feathers.update(dt); feathers.draw(ctx);
+      },
+    };
+  },
+
+  /* 第3日課 マタイ1:18-25 ヨセフの夢「その名はインマヌエル」 */
+  dream: () => {
+    const stars = makeStars(200, 54), town = makeTown(55, H * 0.92);
+    return {
+      dim: 0.8,
+      draw(ctx, t) {
+        const sky = vgrad(ctx, [[0, [3, 4, 18]], [0.6, [16, 14, 48]], [1, [30, 22, 60]]]);
+        drawStars(ctx, stars, t, 0.7);
+        const mx = W * 0.8, my = 520;   // 三日月
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'; glow(ctx, mx, my, 220, [220, 225, 255], 0.3); ctx.restore();
+        ctx.fillStyle = 'rgb(235,235,250)'; ctx.beginPath(); ctx.arc(mx, my, 48, 0, TAU); ctx.fill();
+        ctx.fillStyle = sky; ctx.beginPath(); ctx.arc(mx + 22, my - 12, 44, 0, TAU); ctx.fill();
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 7; i++) {   // 夢のゆらめき
+          ctx.strokeStyle = `rgba(190,170,255,${0.07 + 0.03 * Math.sin(t * 0.4 + i)})`; ctx.lineWidth = 34;
+          ctx.beginPath();
+          for (let x = -20; x <= W + 20; x += 20) { const y = H * (0.3 + i * 0.075) + Math.sin(x * 0.006 + t * 0.3 + i) * 50; x === -20 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+          ctx.stroke();
+        }
+        const a = ease((t - 8) / 8);   // 夢に現れる天使
+        glow(ctx, P.cross.x, P.cross.y, 600, [240, 235, 255], 0.5 * a);
+        ctx.restore();
+        wings(ctx, P.cross.x, P.cross.y - 20, 320, a * 0.8, t);
+        drawTown(ctx, town, 'rgb(5,5,16)', 0.6, t);
+      },
+    };
+  },
+
+  /* 第4日課 ルカ2:1-20 住民登録でベツレヘムへ・宿屋には場所がなく飼い葉桶に */
+  bethlehem: () => {
+    const stars = makeStars(220, 56), town = makeTown(57, H * 0.84), road = ridge(H * 0.93, 20, 58), host = new Particles(); let acc = 0;
+    return {
+      dim: 0.8,
+      draw(ctx, t, dt) {
+        nightSky(ctx);
+        drawStars(ctx, stars, t, 0.85);
+        const s = P.star, m = P.manger, arrive = ease(t / 40), born = ease((t - 30) / 10);
+        bigStar(ctx, s.x, s.y, 20, t, 0.4 + 0.6 * born);
+        beam(ctx, s, m, 30, 300, [255, 228, 170], 0.14 * born);
+        drawTown(ctx, town, 'rgb(8,9,22)', 0.75, t, 12);   // 宿の灯りが一つずつ消える
+        drawRidge(ctx, road, 'rgb(4,5,12)');
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const x = lerp(-40, m.x - 60, arrive);   // ヨセフとマリアの灯
+        dot(ctx, x, road(x) - 20, 26 + 3 * Math.sin(t * 8), WARM, 0.9 * (1 - born * 0.6));
+        dot(ctx, x - 34, road(x - 34) - 18, 20 + 3 * Math.sin(t * 7), WARM, 0.8 * (1 - born * 0.6));
+        glow(ctx, m.x, m.y, 500, WARM, 0.55 * born);
+        glow(ctx, W / 2, 0, 1000, [255, 240, 200], 0.25 * ease((t - 40) / 8));   // 天の大軍
+        ctx.restore();
+        acc += dt * 20 * ease((t - 40) / 8);
+        while (acc > 1) { acc--; host.add({ x: R() * W, y: R() * H * 0.5, life: 4, r: 5 + R() * 6, a: 0.9, rgb: pick([GOLD, WHITE]), tw: 9, ph: R() * TAU }); }
+        host.update(dt); host.draw(ctx);
+      },
+    };
+  },
+
+  /* 第5日課 マタイ2:1-12 星に導かれた博士たち・黄金、乳香、没薬 */
+  magiGifts: () => {
+    const stars = makeStars(220, 60), smoke = new Particles(), gold = new Particles(); let acc = 0;
+    return {
+      dim: 0.8,
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [3, 4, 18]], [0.6, [16, 16, 52]], [1, [44, 28, 50]]]);
+        drawStars(ctx, stars, t, 0.85);
+        bigStar(ctx, P.star.x, P.star.y, 26, t, 1);
+        const y = H * 0.86, xs = [P.manger.x - 280, P.manger.x, P.manger.x + 280];
+        const a = [ease((t - 3) / 4), ease((t - 7) / 4), ease((t - 11) / 4)];
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, xs[0], y, 260, [255, 205, 90], 0.6 * a[0]);   // 黄金
+        glow(ctx, xs[1], y, 240, [230, 230, 245], 0.4 * a[1]);  // 乳香
+        glow(ctx, xs[2], y, 260, [200, 90, 50], 0.6 * a[2]);    // 没薬
+        ctx.restore();
+        acc += dt * 10;
+        while (acc > 1) {
+          acc--;
+          if (a[0] > 0) gold.add({ x: xs[0] + (R() - 0.5) * 120, y: y + (R() - 0.5) * 60, vy: -10 - R() * 20, life: 3, r: 5 + R() * 4, a: a[0], rgb: GOLD, tw: 14, ph: R() * TAU });
+          if (a[1] > 0) smoke.add({ x: xs[1] + (R() - 0.5) * 30, y, vy: -(40 + R() * 30), life: 14, r: 30 + R() * 30, a: 0.18 * a[1], sway: 0.7, ph: R() * TAU, rgb: [220, 220, 235] });
+        }
+        for (const q of smoke.p) q.r += dt * 12;
+        smoke.update(dt); gold.update(dt); smoke.draw(ctx); gold.draw(ctx);
+      },
+    };
+  },
+
+  /* 第6日課 ヨハネ1:1-14 初めに言があった。光は暗闇の中で輝いている。言は肉となった */
+  word: () => {
+    const conv = new Particles(); let acc = 0;
+    return {
+      dim: 0.85,
+      draw(ctx, t, dt) {
+        const c = P.cross, m = P.manger, l = ease((t - 3) / 16), flesh = ease((t - 24) / 10);
+        vgrad(ctx, [[0, mixc([0, 0, 2], [8, 10, 32], l)], [1, mixc([1, 1, 4], [30, 24, 44], l)]]);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, c.x, c.y, 80 + 900 * l, [255, 245, 220], 0.2 + 0.5 * l);
+        for (let i = 0; i < 5; i++) {
+          const k = (t * 0.07 + i / 5) % 1;
+          ctx.strokeStyle = `rgba(255,236,200,${0.25 * l * (1 - k)})`; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(c.x, c.y, 40 + k * 1100, 0, TAU); ctx.stroke();
+        }
+        ctx.restore();
+        dot(ctx, c.x, c.y, 30 + 10 * Math.sin(t * 1.3), WHITE, ease(t / 3));
+        beam(ctx, c, m, 30, 340, [255, 226, 170], 0.2 * flesh);   // 言は肉となって
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'; glow(ctx, m.x, m.y, 450, WARM, 0.5 * flesh); ctx.restore();
+        acc += dt * 16 * ease(t / 4);
+        while (acc > 1) {
+          acc--;
+          const th = R() * TAU, d = 900 + R() * 300, x = c.x + Math.cos(th) * d, y = c.y + Math.sin(th) * d, sp = 140 + R() * 80;
+          conv.add({ x, y, vx: -Math.cos(th) * sp, vy: -Math.sin(th) * sp, life: d / sp, r: 4 + R() * 4, a: 0.9, rgb: pick([WHITE, GOLD]) });
+        }
+        conv.update(dt); conv.draw(ctx);
+      },
+    };
+  },
+
+  /* シメオンの頌 ルカ2:29-32「異邦人を照らす啓示の光」 */
+  simeon: () => {
+    const stars = makeStars(140, 62), motes = new Particles(); let acc = 0;
+    return {
+      dim: 0.8,
+      draw(ctx, t, dt) {
+        const c = P.cross, a = ease(t / 6);
+        vgrad(ctx, [[0, [6, 12, 34]], [0.55, [24, 40, 70]], [1, [110, 80, 70]]]);
+        drawStars(ctx, stars, t, 0.5);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, c.x, c.y, 500, [255, 236, 200], 0.45 * a);
+        for (let i = 0; i < 7; i++) {   // 世界へ広がっていく光
+          const k = (t * 0.06 + i / 7) % 1;
+          ctx.strokeStyle = `rgba(255,226,170,${0.3 * a * (1 - k)})`; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.ellipse(c.x, c.y, 60 + k * 1000, 30 + k * 380, 0, 0, TAU); ctx.stroke();
+        }
+        ctx.restore();
+        acc += dt * 5;
+        while (acc > 1) { acc--; const dir = R() < 0.5 ? -1 : 1; motes.add({ x: c.x, y: c.y + (R() - 0.5) * 200, vx: dir * (40 + R() * 60), vy: (R() - 0.5) * 20, life: 18, r: 5 + R() * 5, a: 0.8, rgb: GOLD, tw: 5, ph: R() * TAU }); }
+        motes.update(dt); motes.draw(ctx);
+      },
+    };
+  },
+
+  /* 諸祈祷：会衆の灯と、立ちのぼる祈り */
+  prayer: () => {
+    const r = rnd(64), lights = Array.from({ length: 26 }, () => ({ x: r() * W, y: H * (0.86 + r() * 0.12), ph: r() * TAU })), rise = new Particles(); let acc = 0;
+    return {
+      dim: 0.7,
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [2, 3, 10]], [0.7, [10, 10, 26]], [1, [30, 20, 26]]]);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, P.cross.x, P.cross.y, 420, [255, 230, 190], 0.25);
+        for (const l of lights) dot(ctx, l.x, l.y, 18 + 3 * Math.sin(t * 9 + l.ph) + 2 * Math.sin(t * 13 + l.ph), WARM, 0.8);
+        ctx.restore();
+        acc += dt * 4;
+        while (acc > 1) { acc--; const l = pick(lights); rise.add({ x: l.x, y: l.y, vy: -(40 + R() * 30), life: 30, r: 5 + R() * 4, a: 0.6, sway: 0.8, ph: R() * TAU, rgb: [255, 220, 170] }); }
+        rise.update(dt); rise.draw(ctx);
+      },
+    };
+  },
+
+  /* アンセム：星空にかすかな調べ */
+  anthem: () => {
+    const stars = makeStars(220, 66);
+    return {
+      dim: 0.8,
+      draw(ctx, t) {
+        nightSky(ctx, 0.3);
+        drawStars(ctx, stars, t, 0.85);
+        music(ctx, t, 0.6 * ease(t / 6), H * 0.3, 60, 3);
+      },
+    };
+  },
+
+  /* ===================== 劇「賢者の贈り物」 ===================== */
+
+  /* ① 1ドル87セント ― 冬の夜、デラの小さな部屋 */
+  d1: () => {
+    const snowP = new Particles(), st = {}, coins = Array.from({ length: 13 }, (_, i) => ({ dx: -170 + i * 28 + (R() - 0.5) * 10, dy: (R() - 0.5) * 30, ph: R() * TAU }));
+    return {
+      dim: 0.8,
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [8, 10, 24]], [0.7, [22, 24, 44]], [1, [44, 32, 36]]]);
+        snow(snowP, dt, 6, st); snowP.draw(ctx);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, P.manger.x, H * 0.8, 650, [255, 180, 110], 0.4);   // ランプの灯
+        for (const c of coins) dot(ctx, P.manger.x + c.dx, H * 0.9 + c.dy, 10 + 6 * Math.max(0, Math.sin(t * 2 + c.ph)) ** 4 * 3, GOLD, 0.6 + 0.4 * Math.sin(t * 2 + c.ph));
+        ctx.restore();
+      },
+    };
+  },
+
+  /* ② デラの美しい髪 */
+  d2: () => ({
+    draw(ctx, t) {
+      vgrad(ctx, [[0, [40, 24, 20]], [1, [100, 66, 44]]]);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; glow(ctx, W / 2, H * 0.55, 800, [255, 200, 130], 0.25); ctx.restore();
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+      for (let i = 0; i < 46; i++) {
+        const y0 = 250 + i * 30, amp = 60 + (i % 5) * 14, sp = 0.5 + (i % 3) * 0.12;
+        ctx.strokeStyle = `rgba(255,${200 + (i % 4) * 12},120,${0.2 + 0.08 * Math.sin(t + i)})`; ctx.lineWidth = 3 + (i % 3) * 2;
+        ctx.beginPath();
+        for (let x = -20; x <= W + 20; x += 20) {
+          const y = y0 + Math.sin(x * 0.004 + t * sp + i * 0.15) * amp + x * 0.25;
+          x === -20 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+  }),
+
+  /* ③ 髪を売り、ジムへの贈り物（時計の鎖）を探す ― 雪の街 */
+  d3: () => {
+    const snowP = new Particles(), st = {}, town = makeTown(70, H * 0.88);
+    return {
+      dim: 0.8,
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [6, 8, 20]], [1, [26, 26, 42]]]);
+        drawTown(ctx, town, 'rgb(10,10,22)', 0.6, t);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (const lx of [110, 890]) {   // 街灯
+          ctx.fillStyle = 'rgba(60,60,80,.9)'; ctx.fillRect(lx - 4, H * 0.62, 8, H * 0.38);
+          glow(ctx, lx, H * 0.62, 260, [255, 210, 140], 0.55);
+        }
+        glow(ctx, W / 2, H * 0.84, 380, [255, 200, 120], 0.35);   // 店のショーウィンドウ
+        ctx.restore();
+        chain(ctx, P.cross.x - 220, P.cross.x + 220, H * 0.6, 170, t, ease((t - 3) / 5));
+        snow(snowP, dt, 10, st); snowP.draw(ctx);
+      },
+    };
+  },
+
+  /* ④ ジムの帰宅 ― 櫛と懐中時計 */
+  d4: () => {
+    const snowP = new Particles(), st = {};
+    return {
+      dim: 0.8,
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [24, 16, 26]], [1, [80, 46, 40]]]);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'; glow(ctx, P.cross.x, H * 0.6, 800, [255, 180, 120], 0.25); ctx.restore();
+        snow(snowP, dt, 3, st); snowP.draw(ctx, 0.6);
+        const k = ease(t / 15), y = H * 0.72, lx = lerp(150, P.cross.x - 110, k), rx = lerp(850, P.cross.x + 110, k);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        dot(ctx, lx, y, 60, [255, 190, 150], 0.9);
+        dot(ctx, rx, y, 60, [255, 210, 140], 0.9);
+        glow(ctx, P.cross.x, y, 200 + 500 * ease((t - 12) / 8), [255, 200, 160], 0.55 * ease((t - 12) / 8));
+        ctx.restore();
+        comb(ctx, lx, y - 230, 1.3, ease((t - 4) / 4));
+        watch(ctx, rx, y - 230, 1.2, ease((t - 6) / 4), t);
+      },
+    };
+  },
+
+  /* ⑤ 最も賢い贈り物 ― 博士たちの星へ */
+  d5: () => {
+    const stars = makeStars(200, 72), snowP = new Particles(), st = {}, motes = new Particles(); let acc = 0;
+    return {
+      dim: 0.85,
+      draw(ctx, t, dt) {
+        nightSky(ctx, 0.3);
+        drawStars(ctx, stars, t, 0.8);
+        bigStar(ctx, P.star.x, P.star.y, 26, t, ease(t / 5));
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, P.manger.x, H * 0.85, 700, [255, 190, 150], 0.45);
+        ctx.restore();
+        snow(snowP, dt, 4, st); snowP.draw(ctx, 0.7);
+        acc += dt * 6;
+        while (acc > 1) { acc--; motes.add({ x: P.manger.x + (R() - 0.5) * 500, y: H * 0.9, vy: -(40 + R() * 40), life: 22, r: 5 + R() * 4, a: 0.8, sway: 0.7, ph: R() * TAU, rgb: pick([GOLD, ROSE]) }); }
+        motes.update(dt); motes.draw(ctx);
+      },
+    };
+  },
+
+  /* ===================== 聖歌 ===================== */
+
+  /* 聖歌74-1 きよしこの夜 星はひかり／救いの御子はまぶねの中に */
+  h74_1: () => {
+    const stars = makeStars(260, 1), motes = new Particles(); let acc = 0;
+    return {
+      draw(ctx, t, dt) {
+        nightSky(ctx);
+        drawStars(ctx, stars, t, 0.9);
+        const a = ease(t / 6), s = P.star, m = P.manger;
+        beam(ctx, s, m, 40, 520, [255, 228, 170], 0.16 * a);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, m.x, m.y, 420 + 30 * Math.sin(t * 0.7), WARM, 0.45 * ease((t - 2) / 6));
+        ctx.restore();
+        bigStar(ctx, s.x, s.y, 22, t, a);
+        acc += dt * 5;
+        while (acc > 1) { acc--; motes.add({ x: R() * W, y: -20, vy: 18 + R() * 22, life: 70, r: 5 + R() * 6, a: 0.55, sway: 0.6, ph: R() * TAU, rgb: WHITE }); }
+        motes.update(dt); motes.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌74-2 み告げ受けし まきびとたちは み子のみ前に ぬかずきぬ */
+  h74_2: () => {
+    const stars = makeStars(240, 2), back = ridge(H * 0.8, 70, 3), front = ridge(H * 0.88, 50, 4);
+    const lanterns = [0.08, 0.2, 0.84, 0.94].map((u, i) => ({ u, i }));
+    return {
+      draw(ctx, t) {
+        nightSky(ctx);
+        drawStars(ctx, stars, t, 0.85);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, W / 2, 0, 900, [160, 180, 255], 0.18 * ease(t / 8));
+        ctx.restore();
+        const s = P.star, m = P.manger;
+        beam(ctx, s, m, 30, 360, [255, 228, 170], 0.1);
+        bigStar(ctx, s.x, s.y, 18, t, 1);
+        drawRidge(ctx, back, 'rgb(10,14,34)');
+        drawRidge(ctx, front, 'rgb(4,6,16)');
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, m.x, m.y, 360 + 25 * Math.sin(t * 0.8), WARM, 0.5);
+        for (const L of lanterns) {
+          const k = ease(t / 45);
+          const target = m.x + (L.i - 1.5) * 70;
+          const x = lerp(L.u * W, target, k), y = front(x) - 18;
+          dot(ctx, x, y, 22 + 3 * Math.sin(t * 9 + L.i), WARM, 0.9);
+        }
+        ctx.restore();
+      },
+    };
+  },
+
+  /* 聖歌74-3 み子のえみに 恵みのみ代の あしたの光 かがやけり */
+  h74_3: () => {
+    const stars = makeStars(240, 5), back = ridge(H * 0.82, 60, 6), motes = new Particles(); let acc = 0;
+    return {
+      draw(ctx, t, dt) {
+        const p = ease(t / 28), m = P.manger;
+        vgrad(ctx, [
+          [0, mixc([2, 4, 16], [36, 52, 120], p)],
+          [0.55, mixc([8, 16, 44], [150, 110, 170], p)],
+          [0.85, mixc([18, 16, 40], [255, 170, 120], p)],
+          [1, mixc([20, 16, 40], [255, 205, 150], p)],
+        ]);
+        drawStars(ctx, stars, t, 0.9 * (1 - p));
+        bigStar(ctx, P.star.x, P.star.y, 18, t, 1 - p * 0.8);
+        rays(ctx, m.x, H * 0.86, 22, 1700 * (0.4 + 0.6 * p), -Math.PI / 2 + Math.sin(t * 0.05) * 0.2, [255, 220, 160], 0.22 * p, 0.04);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, m.x, H * 0.86, 300 + 600 * p, [255, 210, 150], 0.5 * (0.3 + 0.7 * p));
+        ctx.restore();
+        drawRidge(ctx, back, `rgb(${mixc([6, 8, 22], [90, 60, 90], p)})`);
+        acc += dt * 8 * p;
+        while (acc > 1) { acc--; motes.add({ x: R() * W, y: H + 10, vy: -(25 + R() * 40), life: 40, r: 5 + R() * 7, a: 0.7, sway: 0.8, ph: R() * TAU, rgb: GOLD }); }
+        motes.update(dt); motes.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌94-1 まきびと羊を守れるそのよい たえなるみ歌はあめよりひびきぬ */
+  h94_1: () => {
+    const stars = makeStars(240, 7), back = ridge(H * 0.8, 60, 8), front = ridge(H * 0.9, 40, 9);
+    const sh = rnd(10), flock = Array.from({ length: 9 }, () => ({ x: 80 + sh() * 840, s: 0.9 + sh() * 0.6 }));
+    return {
+      draw(ctx, t) {
+        nightSky(ctx);
+        drawStars(ctx, stars, t, 0.8);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, W / 2, -100, 1100, [255, 225, 170], 0.22 * ease(t / 6));
+        ctx.restore();
+        music(ctx, t, ease((t - 1) / 6), H * 0.28 + Math.sin(t * 0.1) * 40, 70, 2);
+        drawRidge(ctx, back, 'rgb(10,14,34)');
+        drawRidge(ctx, front, 'rgb(5,7,18)');
+        for (const f of flock) sheep(ctx, f.x, front(f.x) - 6 * f.s + 4, f.s, 0.45);
+      },
+    };
+  },
+
+  /* 聖歌94-2 仰げばみ空にきらめくあかぼし 夜昼さやかに輝きわたれり */
+  h94_2: () => {
+    const stars = makeStars(320, 12);
+    return {
+      draw(ctx, t) {
+        nightSky(ctx, 0.3);
+        drawStars(ctx, stars, t * 1.6, 1);
+        const s = P.star, a = ease(t / 4);
+        rays(ctx, s.x, s.y, 18, 1500, t * 0.04, [255, 236, 190], 0.16 * a, 0.035);
+        rays(ctx, s.x, s.y, 12, 1100, -t * 0.03, [200, 220, 255], 0.1 * a, 0.03);
+        const period = 3.2, n = Math.floor(t / period);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let i = Math.max(0, n - 4); i <= n; i++) {
+          const age = t - i * period, rr = age * 230;
+          ctx.strokeStyle = `rgba(255,236,190,${0.3 * a * Math.max(0, 1 - age / 9)})`;
+          ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(s.x, s.y, rr, 0, TAU); ctx.stroke();
+        }
+        ctx.restore();
+        bigStar(ctx, s.x, s.y, 34, t, a);
+      },
+    };
+  },
+
+  /* 聖歌94-3 その星しるべに みたりのはかせら メシアをたずねてはるばる旅しぬ */
+  h94_3: () => {
+    const stars = makeStars(240, 13), back = ridge(H * 0.8, 80, 14, 0.5), front = ridge(H * 0.9, 55, 15, 0.6);
+    const trail = new Particles();
+    return {
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [3, 4, 18]], [0.6, [16, 16, 52]], [0.82, [52, 32, 72]], [1, [40, 24, 50]]]);
+        drawStars(ctx, stars, t, 0.85);
+        const s = P.star;
+        beam(ctx, s, { x: s.x + 40, y: H * 0.88 }, 20, 260, [255, 228, 170], 0.08);
+        bigStar(ctx, s.x, s.y, 22, t, 1);
+        drawRidge(ctx, back, 'rgb(26,18,40)');
+        drawRidge(ctx, front, 'rgb(12,8,20)');
+        const head = lerp(-60, P.manger.x - 90, ease(t / 80));
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 3; i++) {
+          const x = head - i * 48, y = front(x) - 22 - Math.abs(Math.sin(t * 2.2 + i)) * 4;
+          dot(ctx, x, y, 24 + 3 * Math.sin(t * 7 + i * 2), [255, 200, 120], 0.95);
+          if (R() < dt * 6) trail.add({ x, y: y + 10, vy: 6, life: 6, r: 6, a: 0.5, rgb: [255, 200, 120] });
+        }
+        ctx.restore();
+        trail.update(dt); trail.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌94-4 くすしき光の導きによりて はかせはまぶねの主イエスにまみえぬ */
+  h94_4: () => {
+    const stars = makeStars(220, 16), front = ridge(H * 0.9, 45, 17), down = new Particles(); let acc = 0;
+    return {
+      draw(ctx, t, dt) {
+        nightSky(ctx, 0.2);
+        drawStars(ctx, stars, t, 0.8);
+        const s = P.star, m = P.manger, g = ease(t / 12);
+        beam(ctx, s, m, 40, 300 + 300 * g, [255, 228, 170], 0.18 + 0.16 * g);
+        bigStar(ctx, s.x, s.y, 24, t, 1);
+        drawRidge(ctx, front, 'rgb(6,7,18)');
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, m.x, m.y, 360 + 400 * g, WARM, 0.5 + 0.2 * g);
+        ctx.restore();
+        rays(ctx, m.x, m.y, 16, 700 * g, -Math.PI / 2 + t * 0.03, [255, 214, 150], 0.14 * g, 0.05);
+        acc += dt * 10;
+        while (acc > 1) {
+          acc--;
+          const k = R() - 0.5, dx = m.x - s.x, dy = m.y - s.y;
+          down.add({ x: s.x + k * 30, y: s.y, vx: dx / 7 + k * 60, vy: dy / 7, life: 7, r: 5 + R() * 5, a: 0.8, rgb: GOLD, tw: 6, ph: R() * TAU });
+        }
+        down.update(dt); down.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌69-1 もろびとこぞりて迎えまつれ 主は来ませり */
+  h69_1: () => {
+    const stars = makeStars(200, 20), fx = new Particles(); let next = 0.8;
+    return {
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [6, 8, 36]], [0.5, [22, 18, 70]], [1, [50, 26, 60]]]);
+        drawStars(ctx, stars, t, 0.7);
+        const c = P.cross, a = ease(t / 3);
+        rays(ctx, c.x, c.y, 28, 1700, t * 0.05, [255, 214, 140], 0.2 * a, 0.035);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, c.x, c.y, 500, [255, 220, 160], 0.4 * a);
+        ctx.restore();
+        if (t > next) {
+          next = t + 1.4 + R() * 1.2;
+          const bx = 120 + R() * 760, by = 500 + R() * 1000, col = pick([GOLD, WHITE, ROSE, GOLD]);
+          for (let i = 0; i < 46; i++) {
+            const th = R() * TAU, sp = 90 + R() * 200;
+            fx.add({ x: bx, y: by, vx: Math.cos(th) * sp, vy: Math.sin(th) * sp, drag: 0.03, g: 30, life: 2.4 + R(), r: 5 + R() * 4, rgb: col, a: 0.9, tw: 12, ph: R() * TAU });
+          }
+        }
+        fx.update(dt); fx.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌69-2 悪魔のひとやを打ちくだきて とりこを放つと */
+  h69_2: () => {
+    const c0 = { ...P.cross }, cols = 8, rows = 14, cw = W / cols, ch = H / rows, r = rnd(21);
+    const pts = [];
+    for (let j = 0; j <= rows; j++) {
+      pts.push([]);
+      for (let i = 0; i <= cols; i++) {
+        const edge = i === 0 || j === 0 || i === cols || j === rows;
+        pts[j].push([i * cw + (edge ? 0 : (r() - 0.5) * cw * 0.7), j * ch + (edge ? 0 : (r() - 0.5) * ch * 0.7)]);
+      }
+    }
+    const shards = [], maxD = Math.hypot(W, H);
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      const a = pts[j][i], b = pts[j][i + 1], c = pts[j + 1][i + 1], d = pts[j + 1][i];
+      for (const tri of (r() < 0.5 ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]])) {
+        const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3, cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
+        const dx = cx - c0.x, dy = cy - c0.y, dist = Math.hypot(dx, dy) || 1, sp = 120 + r() * 260;
+        shards.push({ tri, cx, cy, tb: 2.5 + (dist / maxD) * 9 + r() * 0.8, vx: dx / dist * sp, vy: dy / dist * sp - 60, rv: (r() - 0.5) * 3, sparked: false });
+      }
+    }
+    const fx = new Particles(), free = new Particles(); let acc = 0;
+    return {
+      draw(ctx, t, dt) {
+        const c = P.cross;
+        vgrad(ctx, [[0, [40, 30, 70]], [0.5, [110, 70, 80]], [1, [70, 40, 60]]]);
+        rays(ctx, c.x, c.y, 30, 1800, t * 0.04, [255, 220, 150], 0.3, 0.04);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, c.x, c.y, 700, [255, 230, 180], 0.7);
+        ctx.restore();
+        for (const s of shards) {
+          const age = t - s.tb;
+          if (age > 3) continue;
+          ctx.save();
+          if (age > 0) {
+            if (!s.sparked) {
+              s.sparked = true;
+              for (let i = 0; i < 3; i++) fx.add({ x: s.cx, y: s.cy, vx: (R() - 0.5) * 200, vy: (R() - 0.5) * 200, drag: 0.04, life: 1.5, r: 6, rgb: GOLD });
+            }
+            ctx.globalAlpha = clamp(1 - age / 2.6);
+            ctx.translate(s.cx + s.vx * age, s.cy + s.vy * age + 300 * age * age);
+            ctx.rotate(s.rv * age);
+            ctx.translate(-s.cx, -s.cy);
+          }
+          ctx.fillStyle = 'rgb(4,3,10)';
+          ctx.beginPath(); ctx.moveTo(...s.tri[0]); ctx.lineTo(...s.tri[1]); ctx.lineTo(...s.tri[2]); ctx.closePath(); ctx.fill();
+          const ck = clamp((t - (s.tb - 2.2)) / 2.2);
+          if (ck > 0) {
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.strokeStyle = `rgba(255,214,140,${0.85 * ck})`; ctx.lineWidth = 1 + 2.5 * ck; ctx.stroke();
+          }
+          ctx.restore();
+        }
+        fx.update(dt); fx.draw(ctx);
+        acc += dt * 12 * ease((t - 8) / 6);
+        while (acc > 1) { acc--; free.add({ x: R() * W, y: H + 10, vy: -(60 + R() * 90), life: 25, r: 6 + R() * 6, a: 0.8, sway: 1, ph: R() * TAU, rgb: pick([GOLD, WHITE]) }); }
+        free.update(dt); free.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌69-3 この世のやみ路を照らしたもう たえなる光の */
+  h69_3: () => {
+    const stars = makeStars(120, 22), walkers = new Particles(); let acc = 0;
+    const path = s => {
+      const c = P.cross, m = P.manger;
+      return [lerp(m.x, c.x, s) + Math.sin(s * TAU * 1.3) * 230 * (1 - s), lerp(H + 20, c.y, s)];
+    };
+    return {
+      draw(ctx, t, dt) {
+        const c = P.cross, rev = ease(t / 12), lit = ease((t - 10) / 12);
+        vgrad(ctx, [[0, mixc([1, 1, 6], [10, 14, 44], lit)], [1, mixc([4, 4, 14], [40, 30, 60], lit)]]);
+        drawStars(ctx, stars, t, 0.4 + 0.4 * lit);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (const [lw, al] of [[90, 0.05], [40, 0.12], [14, 0.35], [4, 0.9]]) {
+          ctx.strokeStyle = `rgba(255,226,170,${al})`; ctx.lineWidth = lw; ctx.beginPath();
+          for (let s = 0; s <= rev + 1e-6; s += 0.01) { const [x, y] = path(s); s === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
+          ctx.stroke();
+        }
+        const tip = path(rev); dot(ctx, tip[0], tip[1], 40, WHITE, 0.9 * (1 - lit));
+        glow(ctx, c.x, c.y, 200 + 700 * lit, [255, 226, 170], 0.55 * lit);
+        ctx.restore();
+        rays(ctx, c.x, c.y, 24, 1600 * lit, t * 0.03, [255, 226, 170], 0.18 * lit, 0.04);
+        acc += dt * 4;
+        while (acc > 1) { acc--; walkers.add({ x: 0, y: 0, life: 14, r: 7 + R() * 5, a: 0.9, rgb: pick([GOLD, WHITE]) }); }
+        for (const q of walkers.p) { q.age += dt; [q.x, q.y] = path(Math.min(rev, q.age / 14)); }
+        walkers.p = walkers.p.filter(q => q.age < q.life);
+        walkers.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌69-4 しぼめる心の花を咲かせ 恵みのつゆおく */
+  h69_4: () => {
+    const r = rnd(23), flowers = [];
+    let guard = 0;
+    while (flowers.length < 30 && guard++ < 2000) {
+      const x = 60 + r() * 880, y = 450 + r() * 1300;
+      const bad = CFG.windows.some(w => Math.hypot(x - w.x, y - w.y) < w.r + 60) || (Math.abs(x - P.cross.x) < 70 && y < P.cross.y + 250);
+      if (bad) continue;
+      flowers.push({ x, y, rr: 40 + r() * 55, n: 5 + Math.floor(r() * 3), rgb: [[255, 200, 220], [255, 240, 250], [255, 214, 150], [230, 200, 255]][Math.floor(r() * 4)], tb: 1 + flowers.length * 0.45 + r() * 0.6, rot: r() * TAU, sp: (r() - 0.5) * 0.1 });
+    }
+    const dew = new Particles(); let acc = 0;
+    return {
+      draw(ctx, t, dt) {
+        vgrad(ctx, [[0, [10, 10, 34]], [0.6, [30, 18, 50]], [1, [56, 28, 56]]]);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, P.cross.x, P.cross.y, 600, [255, 210, 200], 0.25 * ease(t / 6));
+        ctx.restore();
+        for (const f of flowers) flower(ctx, f.x, f.y + Math.sin(t * 0.4 + f.rot) * 4, f.rr, f.n, f.rgb, ease((t - f.tb) / 5), f.rot + t * f.sp, 0.85);
+        acc += dt * 6;
+        while (acc > 1) { acc--; dew.add({ x: R() * W, y: -10, vy: 50 + R() * 50, life: 40, r: 4 + R() * 4, a: 0.9, rgb: [200, 230, 255], tw: 8, ph: R() * TAU }); }
+        dew.update(dt); dew.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌69-5 平和の君なるみ子を迎え 救いの主とぞほめたたえよ */
+  h69_5: () => {
+    const birds = [], motes = new Particles(); let next = 0.5, acc = 0;
+    return {
+      draw(ctx, t, dt) {
+        const c = P.cross, a = ease(t / 5);
+        vgrad(ctx, [[0, [16, 22, 60]], [0.5, [60, 60, 110]], [1, [150, 110, 100]]]);
+        rays(ctx, c.x, c.y, 32, 1800, t * 0.025, [255, 240, 210], 0.22 * a, 0.035);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, c.x, c.y, 900, [255, 245, 220], 0.5 * a);
+        ctx.restore();
+        if (t > next) { next = t + 1.6 + R() * 1.8; birds.push({ x0: 100 + R() * 800, born: t, s: 1.4 + R() * 0.9, ph: R() * TAU, dir: R() < 0.5 ? -1 : 1 }); }
+        for (let i = birds.length - 1; i >= 0; i--) {
+          const b = birds[i], age = t - b.born, y = H + 60 - age * 110;
+          if (y < -120) { birds.splice(i, 1); continue; }
+          const x = b.x0 + Math.sin(age * 0.5 + b.ph) * 90 + b.dir * age * 12;
+          ctx.save(); ctx.globalCompositeOperation = 'lighter'; dot(ctx, x, y, 70 * b.s, WHITE, 0.25); ctx.restore();
+          dove(ctx, x, y, b.s, Math.sin(age * 7 + b.ph), 0.9 * clamp(age / 1.5));
+        }
+        acc += dt * 8;
+        while (acc > 1) { acc--; motes.add({ x: R() * W, y: H + 10, vy: -(30 + R() * 50), life: 30, r: 4 + R() * 5, a: 0.8, sway: 0.7, ph: R() * TAU, rgb: GOLD }); }
+        motes.update(dt); motes.draw(ctx);
+      },
+    };
+  },
+
+  /* 聖歌91-1 荒野の果てに夕陽は落ちて たえなる調べあめより響く */
+  h91_1: () => {
+    const stars = makeStars(220, 30), back = ridge(H * 0.8, 70, 31, 0.5), front = ridge(H * 0.88, 50, 32, 0.6);
+    return {
+      draw(ctx, t) {
+        const p = ease(t / 45);
+        vgrad(ctx, [
+          [0, mixc([50, 40, 110], [3, 4, 18], p)],
+          [0.5, mixc([200, 100, 110], [14, 16, 50], p)],
+          [0.78, mixc([255, 160, 90], [50, 30, 70], p)],
+          [1, mixc([255, 200, 120], [30, 20, 40], p)],
+        ]);
+        drawStars(ctx, stars, t, ease((t - 25) / 15));
+        const sy = lerp(H * 0.64, H * 0.92, p);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, W * 0.5, sy, 700, [255, 150, 70], 0.6 * (1 - p * 0.7));
+        dot(ctx, W * 0.5, sy, 160, [255, 190, 110], 0.95);
+        ctx.restore();
+        drawRidge(ctx, back, `rgb(${mixc([90, 50, 70], [20, 14, 34], p)})`);
+        drawRidge(ctx, front, `rgb(${mixc([50, 26, 40], [8, 6, 16], p)})`);
+        music(ctx, t, ease((t - 30) / 10), H * 0.25, 60, 2);
+      },
+    };
+  },
+
+  /* 聖歌91-2 ひつじを守るのべのまきびと あめなる歌を喜び聞きぬ */
+  h91_2: () => {
+    const stars = makeStars(240, 33), back = ridge(H * 0.8, 60, 34), front = ridge(H * 0.9, 40, 35);
+    const sh = rnd(36), flock = Array.from({ length: 8 }, () => ({ x: 60 + sh() * 880, s: 0.9 + sh() * 0.6 }));
+    return {
+      draw(ctx, t) {
+        nightSky(ctx);
+        drawStars(ctx, stars, t, 0.85);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 7; i++) {
+          const x = W * (i + 0.5) / 7 + Math.sin(t * 0.25 + i * 1.7) * 70, w = 110 + 50 * Math.sin(t * 0.4 + i);
+          const g = ctx.createLinearGradient(0, 0, 0, H * 0.75);
+          const al = 0.16 * ease(t / 5) * (0.6 + 0.4 * Math.sin(t * 0.7 + i * 2));
+          g.addColorStop(0, `rgba(255,240,210,${al})`); g.addColorStop(1, 'rgba(255,240,210,0)');
+          ctx.fillStyle = g; ctx.fillRect(x - w / 2, 0, w, H * 0.75);
+        }
+        ctx.restore();
+        music(ctx, t, ease((t - 2) / 6), H * 0.32, 60, 2);
+        drawRidge(ctx, back, 'rgb(10,14,34)');
+        drawRidge(ctx, front, 'rgb(5,7,18)');
+        for (const f of flock) sheep(ctx, f.x, front(f.x) - 6 * f.s + 4, f.s, 0.45);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const fx = 230; dot(ctx, fx, front(fx) - 10, 40 + 8 * Math.sin(t * 11) + 5 * Math.sin(t * 17), [255, 150, 70], 0.9);
+        ctx.restore();
+      },
+    };
+  },
+
+  /* 聖歌91-3 み歌をききし羊飼いらは まぶねにふせるみ子をおがみぬ */
+  h91_3: () => {
+    const stars = makeStars(200, 37), front = ridge(H * 0.9, 40, 38);
+    return {
+      draw(ctx, t) {
+        vgrad(ctx, [[0, [4, 5, 20]], [0.6, [16, 16, 44]], [1, [44, 26, 40]]]);
+        drawStars(ctx, stars, t, 0.7);
+        const s = P.star, m = P.manger;
+        beam(ctx, s, m, 30, 340, [255, 228, 170], 0.14);
+        bigStar(ctx, s.x, s.y, 20, t, 1);
+        drawRidge(ctx, front, 'rgb(8,7,18)');
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        glow(ctx, m.x, m.y, 600, WARM, 0.6);
+        for (let i = 0; i < 6; i++) {
+          const k = ((t * 0.12 + i / 6) % 1);
+          ctx.strokeStyle = `rgba(255,214,150,${0.35 * (1 - k)})`; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.ellipse(m.x, m.y, 80 + k * 900, (80 + k * 900) * 0.8, 0, Math.PI, TAU); ctx.stroke();
+        }
+        for (let i = 0; i < 4; i++) {
+          const x = m.x + (i - 1.5) * 75 + (i > 1 ? 40 : -40);
+          dot(ctx, x, front(x) - 16, 20 + 3 * Math.sin(t * 8 + i), WARM, 0.85);
+        }
+        ctx.restore();
+      },
+    };
+  },
+
+  /* 聖歌91-4 今日しもみ子は生まれたまいぬ よろずの民よいさみて歌え（グロリア） */
+  h91_4: () => {
+    const stars = makeStars(220, 39), fx = new Particles(); let acc = 0;
+    return {
+      draw(ctx, t, dt) {
+        const c = P.cross, a = ease(t / 4);
+        vgrad(ctx, [[0, [8, 10, 40]], [0.5, [30, 26, 80]], [1, [70, 40, 70]]]);
+        drawStars(ctx, stars, t, 0.6);
+        rays(ctx, c.x, c.y, 30, 1800, t * 0.06, [255, 220, 150], 0.22 * a, 0.035);
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+        glow(ctx, c.x, c.y, 700, [255, 230, 180], 0.5 * a);
+        for (let rb = 0; rb < 3; rb++) {
+          for (const [lw, al] of [[46, 0.06], [16, 0.15], [4, 0.6]]) {
+            ctx.strokeStyle = `rgba(${rb === 1 ? '255,250,235' : '255,214,140'},${al * a})`; ctx.lineWidth = lw; ctx.beginPath();
+            for (let s = 0; s <= 1; s += 0.01) {
+              const x = c.x + Math.sin(s * 9 + t * 1.1 + rb * 2.1) * 340 * (1 - s * 0.6);
+              const y = H + 40 - s * (H + 120) + Math.sin(t * 0.5 + rb) * 30;
+              s === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+            }
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+        acc += dt * 30 * a;
+        while (acc > 1) { acc--; fx.add({ x: R() * W, y: -10, vy: 60 + R() * 120, vx: (R() - 0.5) * 30, life: 18, r: 4 + R() * 5, a: 0.9, rgb: pick([GOLD, WHITE, GOLD]), tw: 10, ph: R() * TAU }); }
+        fx.update(dt); fx.draw(ctx);
+      },
+    };
+  },
+
+  /* メリークリスマス */
+  merry: () => {
+    const stars = makeStars(200, 40), bokeh = new Particles(); let acc = 10;
+    return {
+      draw(ctx, t, dt) {
+        nightSky(ctx, 0.4);
+        drawStars(ctx, stars, t, 0.8);
+        bigStar(ctx, P.star.x, P.star.y, 24, t, 1);
+        acc += dt * 3;
+        while (acc > 1) { acc--; bokeh.add({ x: R() * W, y: H * (0.3 + R() * 0.8), vy: -(10 + R() * 20), life: 14, r: 30 + R() * 50, a: 0.45, sway: 0.4, ph: R() * TAU, rgb: pick([[255, 90, 90], [90, 220, 140], GOLD, WHITE]) }); }
+        bokeh.update(dt); bokeh.draw(ctx);
+      },
+    };
+  },
+};
+
+/* =========================================================
+   キュー（スライド順）  when = 「次へ」を押すタイミング
+   ========================================================= */
+const CUES = [
+  { group: 'はじまり', label: '暗転（開始前）', slide: '—', when: '礼拝が始まるまでこのまま', scene: 'black' },
+  { label: '前奏・入堂 — 静かな星空', slide: '1–3', when: 'チャペルが消灯されたら', scene: 'ambient', arg: 0.55 },
+  { group: '聖歌74 きよしこの夜', label: '① 星はひかり・まぶねの中に', slide: '4–5', when: '聖歌74の前奏が始まったら', scene: 'h74_1' },
+  { label: '② まきびとたちは ぬかずきぬ', slide: '5', when: '2節を歌い始めたら', scene: 'h74_2' },
+  { label: '③ あしたの光 かがやけり', slide: '6', when: '3節を歌い始めたら', scene: 'h74_3' },
+  { group: '入祭唱・日課（朗読）', label: '入祭唱 マリヤの賛歌 — 立ちのぼる賛美の光', slide: '7–8', when: '入祭唱が始まったら', scene: 'magnificat' },
+  { label: '第1日課 イザヤ書 — 戦いの火が消え、大いなる光', slide: '9–14', when: '第1日課の朗読が始まったら', scene: 'isaiah' },
+  { label: '第2日課 受胎告知 — 天使のみ告げ', slide: '15–22', when: '第2日課の朗読が始まったら', scene: 'annunciation' },
+  { label: '第3日課 ヨセフの夢 — インマヌエル', slide: '23–30', when: '第3日課の朗読が始まったら', scene: 'dream' },
+  { label: '第4日課 ベツレヘム — 宿屋に場所がなく', slide: '31–40', when: '第4日課の朗読が始まったら', scene: 'bethlehem' },
+  { label: '第5日課 博士たち — 黄金・乳香・没薬', slide: '41–46', when: '第5日課の朗読が始まったら', scene: 'magiGifts' },
+  { label: '第6日課 ヨハネ — 光は暗闇の中で輝く', slide: '47–54', when: '第6日課の朗読が始まったら', scene: 'word' },
+  { group: '聖歌94 まきびと羊を', label: '① たえなるみ歌 あめよりひびきぬ', slide: '55–56', when: '聖歌94の前奏が始まったら', scene: 'h94_1' },
+  { label: '② きらめくあかぼし', slide: '56', when: '2節を歌い始めたら', scene: 'h94_2' },
+  { label: '③ みたりのはかせら はるばる旅しぬ', slide: '57', when: '3節を歌い始めたら', scene: 'h94_3' },
+  { label: '④ くすしき光の導き', slide: '57', when: '4節を歌い始めたら', scene: 'h94_4' },
+  { group: 'シメオンの頌・劇', label: 'シメオンの頌 — 異邦人を照らす光', slide: '58–59', when: 'シメオンの頌が始まったら', scene: 'simeon' },
+  { label: '劇① 1ドル87セント — 冬の夜の小さな部屋', slide: '60–64', when: '劇が始まったら', scene: 'd1' },
+  { label: '劇② デラの美しい髪', slide: '65–69', when: 'デラが髪をほどく場面', scene: 'd2' },
+  { label: '劇③ 髪を売り、時計の鎖を探す', slide: '70–74', when: 'デラが街へ出る場面', scene: 'd3' },
+  { label: '劇④ ジムの帰宅 — 櫛と懐中時計', slide: '75–78', when: 'ジムが帰ってくる場面', scene: 'd4' },
+  { label: '劇⑤ 最も賢い贈り物', slide: '79–80', when: '結びのナレーション', scene: 'd5' },
+  { group: '祝福・アンセム', label: 'メリークリスマス！', slide: '81', when: '「メリークリスマス」のスライドで', scene: 'merry' },
+  { label: 'アンセム — 星空にかすかな調べ', slide: '82', when: 'アンセムが始まったら', scene: 'anthem' },
+  { label: '点灯・献金のお知らせ — 暗転', slide: '83–84', when: 'チャペルが点灯されたら', scene: 'black' },
+  { group: '聖歌69 もろびとこぞりて', label: '① 主は来ませり', slide: '85–86', when: '聖歌69の前奏が始まったら', scene: 'h69_1' },
+  { label: '② 悪魔のひとやを打ちくだきて', slide: '86', when: '2節を歌い始めたら', scene: 'h69_2' },
+  { label: '③ この世のやみ路を照らしたもう', slide: '86', when: '3節を歌い始めたら', scene: 'h69_3' },
+  { label: '④ しぼめる心の花を咲かせ', slide: '87', when: '4節を歌い始めたら', scene: 'h69_4' },
+  { label: '⑤ 平和の君なるみ子を迎え', slide: '87', when: '5節を歌い始めたら', scene: 'h69_5' },
+  { group: '諸祈祷', label: '諸祈祷 — 会衆の灯と立ちのぼる祈り', slide: '88', when: '祈りが始まったら', scene: 'prayer' },
+  { group: '聖歌91 荒野のはてに', label: '① 夕陽は落ちて', slide: '89–90', when: '聖歌91の前奏が始まったら', scene: 'h91_1' },
+  { label: '② ひつじを守る のべのまきびと', slide: '90', when: '2節を歌い始めたら', scene: 'h91_2' },
+  { label: '③ まぶねにふせる み子をおがみぬ', slide: '91', when: '3節を歌い始めたら', scene: 'h91_3' },
+  { label: '④ 今日しも み子は生まれたまいぬ', slide: '91', when: '4節を歌い始めたら', scene: 'h91_4' },
+  { group: 'おわり', label: '後奏 — 静かな星空', slide: '92–93', when: '後奏が始まったら', scene: 'ambient', arg: 0.5 },
+  { label: '終了 — 暗転', slide: '—', when: '後奏が終わったら', scene: 'black' },
+];
+
+/* =========================================================
+   再生エンジン
+   ========================================================= */
+const now = () => performance.now() / 1000;
+let bufCur = makeBuf(), bufPrev = makeBuf();
+let cur = null, prev = null, fadeStart = 0, cueIndex = 0;
+let blackout = false, blackK = 0;
+const sparkle = new Particles();
+
+function startScene(name, arg) {
+  prev = cur;
+  [bufCur, bufPrev] = [bufPrev, bufCur];
+  cur = { scene: Scenes[name](arg), t0: now(), last: now() };
+  fadeStart = now();
+}
+function goCue(i) {
+  i = clamp(i, 0, CUES.length - 1) | 0;
+  startScene(CUES[i].scene, CUES[i].arg);
+  cueIndex = i;
+  updateHud(); updateControl();
+}
+function renderScene(s, buf, tNow) {
+  const ctx = buf.getContext('2d');
+  ctx.setTransform(RES, 0, 0, RES, 0, 0);
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  const dt = Math.min(0.1, tNow - s.last); s.last = tNow;
+  s.scene.draw(ctx, tNow - s.t0, dt);
+  if (s.scene.dim) {
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = `rgba(0,0,0,${1 - s.scene.dim})`; ctx.fillRect(0, 0, W, H);
+  }
+}
+function gloria() {
+  const c = P.cross;
+  for (let i = 0; i < 160; i++) {
+    const th = R() * TAU, sp = 120 + R() * 380;
+    sparkle.add({ x: c.x, y: c.y, vx: Math.cos(th) * sp, vy: Math.sin(th) * sp, drag: 0.025, g: 40, life: 3 + R() * 2, r: 5 + R() * 6, rgb: pick([GOLD, WHITE, GOLD]), a: 1, tw: 12, ph: R() * TAU });
+  }
+}
+
+let calib = false, step = 0, lastFrame = now();
+function frame() {
+  const tNow = now(), dt = Math.min(0.1, tNow - lastFrame); lastFrame = tNow;
+  const k = clamp((tNow - fadeStart) / CFG.fade);
+  blackK = clamp(blackK + (blackout ? 1 : -1) * dt / 1.5);
+
+  if (prev && k < 1) renderScene(prev, bufPrev, tNow); else prev = null;
+  renderScene(cur, bufCur, tNow);
+
+  sctx.setTransform(1, 0, 0, 1, 0, 0);
+  sctx.globalCompositeOperation = 'source-over'; sctx.globalAlpha = 1;
+  sctx.fillStyle = '#000'; sctx.fillRect(0, 0, stage.width, stage.height);
+  if (prev) sctx.drawImage(bufPrev, 0, 0);
+  sctx.globalAlpha = prev ? ease(k) : 1; sctx.drawImage(bufCur, 0, 0); sctx.globalAlpha = 1;
+
+  sctx.setTransform(RES, 0, 0, RES, 0, 0);
+  sparkle.update(dt); sparkle.draw(sctx);
+  sctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  const level = CFG.brightness * (1 - blackK);
+  if (level < 1) { sctx.fillStyle = `rgba(0,0,0,${1 - level})`; sctx.fillRect(0, 0, stage.width, stage.height); }
+  const gridOn = calib && STEPS[step].grid;
+  if (gridOn) { sctx.fillStyle = 'rgba(0,0,0,.65)'; sctx.fillRect(0, 0, stage.width, stage.height); }
+
+  sctx.globalCompositeOperation = 'destination-in';
+  sctx.drawImage(maskCanvas, 0, 0);
+  sctx.globalCompositeOperation = 'source-over';
+
+  if (calib) drawCalibPattern(gridOn);
+  drawUI();
+  drawPreview();
+  requestAnimationFrame(frame);
+}
+
+/* =========================================================
+   設定ガイド（ステップ式）
+   ========================================================= */
+const STEPS = [
+  {
+    kinds: ['corner'], grid: true, title: '映像の四隅を壁に合わせる',
+    body: `<p>壁に<b>ピンクの枠</b>と、四隅に<span class="sw" style="background:#ff5cf0"></span><b>ピンクの四角</b>が映っています。</p>
+      <p>四角をマウスでつかんで動かし、<b>ピンクの枠が壁全体をちょうど囲む</b>ようにしてください。</p>
+      <div class="tip">壁の上は三角屋根の形ですが、ここでは<b>三角のてっぺんの高さ</b>に枠の上辺を合わせればOKです。三角の形は次のステップで合わせます。</div>
+      <div class="tip">プロジェクターを斜めから当てていても、四隅を合わせれば映像がまっすぐに補正されます。</div>`,
+    extra: `<button data-act="resetCorners">四隅を最初の位置に戻す</button>`,
+  },
+  {
+    kinds: ['mask'], grid: true, title: '映す範囲を壁の形に合わせる',
+    body: `<p><span class="sw" style="background:#ffe14d"></span><b>黄色い線</b>の内側だけに映像が出ます。</p>
+      <p>黄色の丸をつかんで、<b>五角形の壁のふち</b>に合わせてください。線の外（天井やオルガン）には光が当たりません。</p>`,
+    extra: `<div class="row"><button data-act="addV">＋ 点を増やす</button><button data-act="delV">− 選んだ点を消す</button></div>
+      <label>ふちのぼかし <span class="small">（大きいほど境目がやわらかく）</span></label><input type="range" data-range="feather" min="0" max="40" step="1">`,
+  },
+  {
+    kinds: ['win', 'winr'], grid: true, title: 'ステンドグラスを避ける',
+    body: `<p><span class="sw" style="background:#ff5050"></span><b>赤い円</b>の中には光が当たりません。</p>
+      <p>円の<b>中心の点</b>をつかんでステンドグラスの上に動かし、下のボタンで<b>大きさ</b>を合わせてください。</p>`,
+    extra: `<div class="row"><button data-act="rBig">円を大きく</button><button data-act="rSmall">円を小さく</button></div>
+      <div class="row"><button data-act="addC">円をもう1つ追加</button><button data-act="delC">選んだ円を消す</button></div>
+      <div class="small">避けたい物がほかにもあれば、円を追加して使えます。</div>`,
+  },
+  {
+    kinds: ['cross', 'star', 'manger'], grid: true, title: '十字架・星・祭壇の位置',
+    body: `<p>光の演出の中心になる3つの印です。それぞれ壁の上の場所に合わせてください。</p>
+      <p><span class="sw" style="background:#5ce1ff"></span><b>十字の印</b> → 十字架の交わるところ<br>
+      <span class="sw" style="background:#fff3b0"></span><b>星の印（丸）</b> → ベツレヘムの星を光らせたい場所<br>
+      <span class="sw" style="background:#ffae5c"></span><b>ひし形の印</b> → 祭壇のあたり（飼い葉桶の光）</p>`,
+    extra: '',
+  },
+  {
+    kinds: [], grid: false, title: '実際の映像で確認',
+    body: `<p>本番の映像を壁に映しています。はみ出しや、ステンドグラスに光が当たっていないかを確認してください。</p>
+      <p>ずれていたら「◀ 戻る」で前のステップに戻れます。</p>`,
+    extra: `<div class="row"><button data-act="sample">別の場面を映す</button></div>
+      <label>明るさ <span class="small">（暗い礼拝堂では 70〜90% くらいが目安）</span></label><input type="range" data-range="brightness" min="0.1" max="1" step="0.01">
+      <label>場面の切り替わりの速さ（秒）</label><input type="range" data-range="fade" min="0.5" max="8" step="0.5">
+      <div class="tip">設定はこのパソコンに自動で保存されます。念のため予備のファイルも保存しておくと安心です。<br>
+      <button data-act="export">予備ファイルに保存</button><button data-act="import">予備ファイルから読み込む</button></div>
+      <button data-act="resetAll">すべて最初からやり直す</button>`,
+  },
+];
+const SAMPLES = ['h74_1', 'annunciation', 'h69_1', 'd3', 'h91_4'];
+let sampleIdx = 0;
+
+function stepHandles() { return handles().filter(h => STEPS[step].kinds.includes(h.kind)); }
+function handles() {
+  const hs = [];
+  CFG.corners.forEach((p, i) => hs.push({ kind: 'corner', i, name: `${['左上', '右上', '右下', '左下'][i]}の角`, screen: true, get: () => p, set: (x, y) => { p[0] = x; p[1] = y; } }));
+  CFG.mask.forEach((p, i) => hs.push({ kind: 'mask', i, name: `黄色の点 ${i + 1}`, get: () => p, set: (x, y) => { p[0] = x; p[1] = y; } }));
+  CFG.windows.forEach((w, i) => {
+    hs.push({ kind: 'win', i, name: `円${i + 1} の中心`, get: () => [w.x, w.y], set: (x, y) => { w.x = x; w.y = y; } });
+    hs.push({ kind: 'winr', i, name: `円${i + 1} の大きさ`, get: () => [w.x + w.r, w.y], set: (x, y) => { w.r = Math.max(10, Math.hypot(x - w.x, y - w.y)); } });
+  });
+  hs.push({ kind: 'cross', name: '十字架', get: () => [CFG.cross.x, CFG.cross.y], set: (x, y) => { CFG.cross.x = x; CFG.cross.y = y; } });
+  hs.push({ kind: 'star', name: '星', get: () => [CFG.star.x, CFG.star.y], set: (x, y) => { CFG.star.x = x; CFG.star.y = y; } });
+  hs.push({ kind: 'manger', name: '祭壇（飼い葉桶）', get: () => [CFG.manger.x, CFG.manger.y], set: (x, y) => { CFG.manger.x = x; CFG.manger.y = y; } });
+  return hs;
+}
+let selIdx = 0, drag = null, fine = true;
+const toScreen = h => h.screen ? h.get() : applyH(HM, ...h.get());
+const COLORS = { corner: '#ff5cf0', mask: '#ffe14d', win: '#ff5050', winr: '#ff5050', cross: '#5ce1ff', star: '#fff3b0', manger: '#ffae5c' };
+
+function drawCalibPattern(grid) {
+  const c = sctx;
+  c.setTransform(RES, 0, 0, RES, 0, 0);
+  const kinds = STEPS[step].kinds;
+  if (grid) {
+    c.strokeStyle = 'rgba(255,255,255,.3)'; c.lineWidth = 2;
+    for (let x = 0; x <= W; x += 100) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); }
+    for (let y = 0; y <= H; y += 100) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
+  }
+  if (step === 0) { c.strokeStyle = '#ff5cf0'; c.lineWidth = 10; c.strokeRect(5, 5, W - 10, H - 10); }
+  if (step <= 3) {
+    c.strokeStyle = step === 1 ? '#ffe14d' : 'rgba(255,225,77,.5)'; c.lineWidth = step === 1 ? 6 : 3; c.beginPath();
+    CFG.mask.forEach(([x, y], i) => i ? c.lineTo(x, y) : c.moveTo(x, y)); c.closePath(); c.stroke();
+    c.strokeStyle = step === 2 ? '#ff5050' : 'rgba(255,80,80,.5)'; c.lineWidth = step === 2 ? 6 : 3;
+    for (const w of CFG.windows) { c.beginPath(); c.arc(w.x, w.y, w.r, 0, TAU); c.stroke(); }
+  }
+  if (kinds.includes('cross')) {   // 位置の印を壁にも大きく映す
+    c.lineWidth = 6;
+    c.strokeStyle = '#5ce1ff'; c.beginPath(); c.moveTo(CFG.cross.x - 60, CFG.cross.y); c.lineTo(CFG.cross.x + 60, CFG.cross.y); c.moveTo(CFG.cross.x, CFG.cross.y - 60); c.lineTo(CFG.cross.x, CFG.cross.y + 60); c.stroke();
+    c.strokeStyle = '#fff3b0'; c.beginPath(); c.arc(CFG.star.x, CFG.star.y, 30, 0, TAU); c.stroke();
+    c.strokeStyle = '#ffae5c'; c.beginPath(); c.moveTo(CFG.manger.x, CFG.manger.y - 40); c.lineTo(CFG.manger.x + 40, CFG.manger.y); c.lineTo(CFG.manger.x, CFG.manger.y + 40); c.lineTo(CFG.manger.x - 40, CFG.manger.y); c.closePath(); c.stroke();
+  }
+  c.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+function drawUI() {
+  uctx.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  uctx.clearRect(0, 0, innerWidth, innerHeight);
+  if (!calib) return;
+  const hs = stepHandles();
+  if (!hs.length) return;
+  selIdx = clamp(selIdx, 0, hs.length - 1) | 0;
+  hs.forEach((h, i) => {
+    const [x, y] = toScreen(h), sel = i === selIdx;
+    uctx.strokeStyle = COLORS[h.kind]; uctx.fillStyle = COLORS[h.kind]; uctx.lineWidth = sel ? 3.5 : 2;
+    uctx.beginPath();
+    if (h.kind === 'corner') uctx.rect(x - 12, y - 12, 24, 24);
+    else if (h.kind === 'cross') { uctx.moveTo(x - 14, y); uctx.lineTo(x + 14, y); uctx.moveTo(x, y - 14); uctx.lineTo(x, y + 14); }
+    else if (h.kind === 'manger') { uctx.moveTo(x, y - 12); uctx.lineTo(x + 12, y); uctx.lineTo(x, y + 12); uctx.lineTo(x - 12, y); uctx.closePath(); }
+    else uctx.arc(x, y, h.kind === 'winr' ? 7 : 10, 0, TAU);
+    uctx.stroke();
+    if (sel) {
+      uctx.globalAlpha = 0.25; uctx.fill(); uctx.globalAlpha = 1;
+      uctx.beginPath(); uctx.arc(x, y, 22, 0, TAU); uctx.stroke();
+    }
+  });
+  const sn = $('selName'); if (sn) sn.textContent = hs[selIdx] ? hs[selIdx].name : '—';
+}
+function nearest(mx, my) {
+  const hs = stepHandles(); let best = -1, bd = 28;
+  hs.forEach((h, i) => { const [x, y] = toScreen(h), d = Math.hypot(x - mx, y - my); if (d < bd) { bd = d; best = i; } });
+  return best;
+}
+function moveHandle(h, sx, sy) {
+  if (h.screen) h.set(sx, sy); else h.set(...applyH(HMi, sx, sy));
+  onConfigChanged(h.kind);
+}
+function onConfigChanged(kind) {
+  if (kind === 'corner' || kind === 'all') updateWarp();
+  if (['mask', 'win', 'winr', 'all'].includes(kind)) rebuildMask();
+  saveConfig();
+}
+addEventListener('pointerdown', e => {
+  if (!calib || e.target.closest('#panel') || e.target.closest('#start')) return;
+  const i = nearest(e.clientX, e.clientY);
+  if (i >= 0) { selIdx = i; drag = { idx: i }; e.preventDefault(); }
+});
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  const h = stepHandles()[drag.idx]; if (h) moveHandle(h, e.clientX, e.clientY);
+});
+addEventListener('pointerup', () => { drag = null; });
+
+function nudge(dx, dy) {
+  const h = stepHandles()[selIdx]; if (!h) return;
+  const [x, y] = toScreen(h); moveHandle(h, x + dx, y + dy);
+}
+function selected() { return stepHandles()[selIdx]; }
+
+const ACTIONS = {
+  resetCorners: () => { CFG.corners = defaultCorners(); onConfigChanged('corner'); },
+  addV: () => {
+    const h = selected(), i = h && h.kind === 'mask' ? h.i : CFG.mask.length - 1;
+    const a = CFG.mask[i], b = CFG.mask[(i + 1) % CFG.mask.length];
+    CFG.mask.splice(i + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+    selIdx = i + 1; onConfigChanged('mask');
+  },
+  delV: () => {
+    const h = selected();
+    if (!h || h.kind !== 'mask') return toast('消したい黄色の点を先にクリックして選んでください');
+    if (CFG.mask.length <= 3) return toast('点は3つ以上必要です');
+    CFG.mask.splice(h.i, 1); selIdx = Math.max(0, h.i - 1); onConfigChanged('mask');
+  },
+  rBig: () => { const w = CFG.windows[(selected() || {}).i || 0]; if (w) { w.r += 8; onConfigChanged('win'); } },
+  rSmall: () => { const w = CFG.windows[(selected() || {}).i || 0]; if (w) { w.r = Math.max(10, w.r - 8); onConfigChanged('win'); } },
+  addC: () => { CFG.windows.push({ x: W / 2, y: H / 2, r: 100 }); selIdx = (CFG.windows.length - 1) * 2; onConfigChanged('win'); },
+  delC: () => { const h = selected(); if (h) { CFG.windows.splice(h.i, 1); selIdx = 0; onConfigChanged('win'); } },
+  sample: () => { sampleIdx = (sampleIdx + 1) % SAMPLES.length; startScene(SAMPLES[sampleIdx]); },
+  export: () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(CFG, null, 2)], { type: 'application/json' }));
+    a.download = 'プロジェクション設定.json'; a.click();
+    toast('「プロジェクション設定.json」を保存しました（ダウンロードフォルダ）');
+  },
+  import: () => $('fImport').click(),
+  resetAll: () => { if (confirm('位置合わせをすべて最初の状態に戻しますか？')) { CFG = defaultConfig(); onConfigChanged('all'); setStep(0); } },
+  prev: () => setStep(step - 1),
+  next: () => step < STEPS.length - 1 ? setStep(step + 1) : finishWizard(),
+  close: () => finishWizard(),
+  side: () => $('panel').classList.toggle('right'),
+  up: () => nudge(0, -(fine ? 1 : 10)), down: () => nudge(0, fine ? 1 : 10),
+  left: () => nudge(-(fine ? 1 : 10), 0), right: () => nudge(fine ? 1 : 10, 0),
+  fine: () => { fine = !fine; renderStep(); },
+  nextPoint: () => { const n = stepHandles().length; if (n) selIdx = (selIdx + 1) % n; },
+};
+
+function setStep(n) {
+  step = clamp(n, 0, STEPS.length - 1) | 0; selIdx = 0;
+  if (STEPS[step].grid) { if (cur.scene !== undefined) startScene('ambient', 0.4); }
+  else { sampleIdx = 0; startScene(SAMPLES[0]); }
+  renderStep();
+}
+function renderStep() {
+  const s = STEPS[step], hasPts = s.kinds.length > 0;
+  $('panel').innerHTML = `
+    <div class="prog">${STEPS.map((_, i) => `<span class="${i <= step ? 'done' : ''}"></span>`).join('')}</div>
+    <div class="stepno">ステップ ${step + 1} / ${STEPS.length}</div>
+    <h2>${s.title}</h2>
+    ${s.body}
+    ${hasPts ? `<div class="tip">選んでいる点：<span class="sel" id="selName">—</span><br>
+      <span class="small">点はクリックで選べます。下のボタンで少しずつ動かすこともできます。</span>
+      <div class="pad"><span></span><button data-act="up">▲</button><span></span>
+      <button data-act="left">◀</button><button data-act="nextPoint" title="次の点を選ぶ">⟳</button><button data-act="right">▶</button>
+      <span></span><button data-act="down">▼</button><span></span></div>
+      <button data-act="fine">動かす量：${fine ? '少し（1）' : '大きく（10）'}</button></div>` : ''}
+    ${s.extra}
+    <div class="nav">
+      <button data-act="prev" ${step === 0 ? 'disabled style="opacity:.4"' : ''}>◀ 戻る</button>
+      <button data-act="next" class="primary">${step < STEPS.length - 1 ? '次へ ▶' : '設定を終える ✓'}</button>
+    </div>
+    <div style="margin-top:8px;display:flex;justify-content:space-between">
+      <button data-act="side" class="small">パネルを反対側へ</button>
+      <button data-act="close" class="small">途中でやめる</button>
+    </div>`;
+  $('panel').querySelectorAll('[data-range]').forEach(el => {
+    const key = el.dataset.range; el.value = CFG[key];
+    el.addEventListener('input', () => { CFG[key] = parseFloat(el.value); if (key === 'feather') rebuildMask(); saveConfig(); });
+  });
+}
+$('panel').addEventListener('click', e => {
+  const b = e.target.closest('[data-act]'); if (b && ACTIONS[b.dataset.act]) ACTIONS[b.dataset.act]();
+});
+
+function openWizard(n = 0) {
+  calib = true;
+  document.body.classList.remove('menu', 'show'); document.body.classList.add('calib');
+  setStep(n);
+}
+function finishWizard() {
+  calib = false;
+  CFG.configured = true; saveConfig();
+  document.body.classList.remove('calib');
+  goCue(0); showMenu();
+}
+
+const fImport = document.createElement('input');
+fImport.type = 'file'; fImport.accept = 'application/json'; fImport.id = 'fImport'; fImport.style.display = 'none';
+document.body.appendChild(fImport);
+fImport.onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { CFG = Object.assign(defaultConfig(), JSON.parse(await f.text())); onConfigChanged('all'); renderStep(); toast('読み込みました'); }
+  catch (err) { alert('読み込めませんでした: ' + err.message); }
+};
+
+/* =========================================================
+   起動メニュー
+   ========================================================= */
+function showMenu() {
+  document.body.classList.remove('show', 'calib'); document.body.classList.add('menu');
+  $('sStatus').innerHTML = CFG.configured
+    ? '<span class="ok">✓ 位置合わせは保存されています。</span> 会場やプロジェクターの位置が同じなら、2 は飛ばして 3 へ進めます。'
+    : '<span class="warn">● まだ位置合わせをしていません。</span> まず 2 を行ってください。';
+}
+function hideMenu() { document.body.classList.remove('menu'); document.body.classList.add('show'); }
+function startShow() {
+  hideMenu(); goCue(0); openControl();
+  toast('本番モードです。操作パネル（別ウィンドウ）の「次へ」で進めます。', 4000);
+}
+$('sFull').onclick = () => { document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); };
+$('sSetup').onclick = () => openWizard(0);
+$('sShow').onclick = startShow;
+
+let toastTimer = 0;
+function toast(msg, ms = 2500) {
+  const t = $('toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.style.display = 'none', ms);
+}
+
+/* =========================================================
+   HUD / 操作パネル（別ウィンドウ）
+   ========================================================= */
+function updateHud() {
+  $('hud').textContent = `${cueIndex + 1}/${CUES.length}  ${CUES[cueIndex].label}${blackout ? '  [暗転中]' : ''}`;
+}
+let ctrl = null, pctx = null;
+function openControl() {
+  if (ctrl && !ctrl.closed) { ctrl.focus(); return; }
+  ctrl = window.open('', 'chapel_control', 'width=760,height=900');
+  if (!ctrl) { toast('操作パネルが開けませんでした。ブラウザのポップアップを許可して、もう一度「本番を始める」を押してください。', 6000); showMenu(); return; }
+  const d = ctrl.document;
+  d.open();
+  d.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>操作パネル</title><style>
+    *{box-sizing:border-box}
+    body{margin:0;background:#111319;color:#e8e8ee;font:14px -apple-system,"Hiragino Sans",sans-serif;display:flex;height:100vh}
+    #side{width:300px;padding:14px;border-right:1px solid #2a2f40;display:flex;flex-direction:column;gap:10px;overflow:auto}
+    #list{flex:1;overflow:auto;padding:10px 12px}
+    .box{background:#1b1f2c;border-radius:10px;padding:10px 12px}
+    .cap{font-size:11px;color:#8890a8;letter-spacing:.05em}
+    #nowL{font-size:17px;font-weight:700;margin:2px 0}
+    #nextL{font-size:14px;margin:2px 0}
+    .when{font-size:12.5px;color:#ffd56a}
+    button{background:#2b3044;color:#e8e8ee;border:1px solid #4a5170;border-radius:8px;padding:10px;font-size:14px;cursor:pointer;font-family:inherit}
+    button:hover{background:#3b4260}
+    #nx{padding:18px;font-size:19px;font-weight:700;background:#3c4fb0;border-color:#6b7cff}
+    #bk.on{background:#8a2c2c;border-color:#d55}
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+    canvas{width:100%;background:#000;border-radius:8px;border:1px solid #2a2f40}
+    .grp{margin:14px 0 4px;font-size:12px;color:#9fb4ff;font-weight:700}
+    .cue{padding:7px 9px;border-radius:8px;cursor:pointer;display:flex;gap:8px;border:1px solid transparent;align-items:baseline}
+    .cue:hover{background:#1d2130}.cue.on{background:#2c3555;border-color:#6b7cff}.cue.done{opacity:.5}
+    .n{color:#8890a8;width:22px;text-align:right;flex:none}.s{color:#8890a8;margin-left:auto;font-size:11px;white-space:nowrap}
+    .help{font-size:12px;color:#8890a8;line-height:1.6}
+    input[type=range]{width:100%}</style></head>
+    <body><div id="side">
+      <canvas id="pv" width="270" height="486"></canvas>
+      <div class="box"><div class="cap">いま映している場面</div><div id="nowL"></div></div>
+      <div class="box"><div class="cap">次の場面</div><div id="nextL"></div><div class="when" id="nextW"></div></div>
+      <button id="nx">次へ ▶</button>
+      <div class="grid2"><button id="pr">◀ 1つ戻る</button><button id="bk">暗転</button></div>
+      <button id="gl">✦ きらめき（「グロリア」「主は来ませり」で）</button>
+      <div class="box"><div class="cap">明るさ</div><input id="br" type="range" min="0.1" max="1" step="0.01"></div>
+      <button id="cal">位置を合わせ直す</button>
+      <div class="help">・黄色の文字のタイミングで「次へ」を押します。<br>・一覧の場面をクリックすると、そこへ飛べます。<br>・キーボードの → / ← / B（暗転）/ G（きらめき）も使えます。<br>・プロジェクター側のウィンドウは全画面のままにしておいてください。</div>
+    </div><div id="list"></div></body></html>`);
+  d.close();
+  const list = d.getElementById('list');
+  CUES.forEach((c, i) => {
+    if (c.group) { const g = d.createElement('div'); g.className = 'grp'; g.textContent = c.group; list.appendChild(g); }
+    const el = d.createElement('div'); el.className = 'cue'; el.dataset.i = i;
+    el.innerHTML = `<span class="n">${i + 1}</span><span></span><span class="s">スライド ${c.slide}</span>`;
+    el.children[1].textContent = c.label;
+    el.title = '押すタイミング：' + c.when;
+    el.onclick = () => goCue(i);
+    list.appendChild(el);
+  });
+  d.getElementById('nx').onclick = () => goCue(cueIndex + 1);
+  d.getElementById('pr').onclick = () => goCue(cueIndex - 1);
+  d.getElementById('bk').onclick = () => toggleBlackout();
+  d.getElementById('gl').onclick = () => gloria();
+  d.getElementById('cal').onclick = () => { if (ctrl.confirm('本番の映像を止めて、位置合わせの画面を壁に映します。よろしいですか？')) { window.focus(); openWizard(0); } };
+  const br = d.getElementById('br'); br.value = CFG.brightness;
+  br.oninput = () => { CFG.brightness = parseFloat(br.value); saveConfig(); };
+  d.addEventListener('keydown', onKey);
+  pctx = d.getElementById('pv').getContext('2d');
+  updateControl();
+}
+function updateControl() {
+  if (!ctrl || ctrl.closed) return;
+  const d = ctrl.document;
+  d.querySelectorAll('.cue').forEach(el => { const i = +el.dataset.i; el.classList.toggle('on', i === cueIndex); el.classList.toggle('done', i < cueIndex); });
+  const on = d.querySelector('.cue.on'); if (on) on.scrollIntoView({ block: 'center' });
+  const set = (id, v) => { const el = d.getElementById(id); if (el) el.textContent = v; };
+  const c = CUES[cueIndex], n = CUES[cueIndex + 1];
+  set('nowL', `${cueIndex + 1}. ${c.label}${blackout ? '（暗転中）' : ''}`);
+  set('nextL', n ? `${cueIndex + 2}. ${n.label}` : '（最後です）');
+  set('nextW', n ? `押すタイミング：${n.when}` : '');
+  const bk = d.getElementById('bk'); if (bk) { bk.classList.toggle('on', blackout); bk.textContent = blackout ? '暗転中（解除）' : '暗転'; }
+  const br = d.getElementById('br'); if (br) br.value = CFG.brightness;
+}
+function drawPreview() {
+  if (!ctrl || ctrl.closed || !pctx) return;
+  pctx.fillStyle = '#000'; pctx.fillRect(0, 0, 270, 486);
+  pctx.drawImage(stage, 0, 0, 270, 486);
+}
+function toggleBlackout() { blackout = !blackout; updateHud(); updateControl(); }
+
+/* =========================================================
+   キー操作
+   ========================================================= */
+function onKey(e) {
+  const k = e.key;
+  if (e.target && e.target.tagName === 'INPUT') return;
+  if (calib) {
+    if (k.startsWith('Arrow')) {
+      const s = e.shiftKey || !fine ? 10 : 1;
+      nudge(k === 'ArrowLeft' ? -s : k === 'ArrowRight' ? s : 0, k === 'ArrowUp' ? -s : k === 'ArrowDown' ? s : 0);
+      e.preventDefault(); return;
+    }
+    if (k === 'Tab') { const n = stepHandles().length; if (n) selIdx = (selIdx + (e.shiftKey ? -1 : 1) + n) % n; e.preventDefault(); return; }
+    if (k === 'Escape') { finishWizard(); return; }
+    if (k === 'f' || k === 'F') { toggleFull(); return; }
+    return;
+  }
+  const inMenu = document.body.classList.contains('menu');
+  switch (k) {
+    case 'ArrowRight': case ' ': case 'PageDown': case 'Enter':
+      if (inMenu) { hideMenu(); }
+      goCue(cueIndex + 1); e.preventDefault(); break;
+    case 'ArrowLeft': case 'PageUp': goCue(cueIndex - 1); e.preventDefault(); break;
+    case 'Home': goCue(0); break;
+    case 'b': case 'B': case '.': toggleBlackout(); break;
+    case 'g': case 'G': gloria(); break;
+    case 'ArrowUp': CFG.brightness = clamp(CFG.brightness + 0.05, 0.1, 1); saveConfig(); updateControl(); e.preventDefault(); break;
+    case 'ArrowDown': CFG.brightness = clamp(CFG.brightness - 0.05, 0.1, 1); saveConfig(); updateControl(); e.preventDefault(); break;
+    case 'c': case 'C': openWizard(0); break;
+    case 'Escape': showMenu(); break;
+    case 'f': case 'F': toggleFull(); break;
+    case 'o': case 'O': openControl(); break;
+    case 'l': case 'L': document.body.classList.toggle('hud'); break;
+  }
+}
+function toggleFull() { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); }
+addEventListener('keydown', onKey);
+
+function resizeUI() {
+  ui.width = innerWidth * devicePixelRatio; ui.height = innerHeight * devicePixelRatio;
+  ui.style.width = innerWidth + 'px'; ui.style.height = innerHeight + 'px';
+}
+addEventListener('resize', resizeUI);
+
+/* 起動 */
+resizeUI(); updateWarp(); rebuildMask();
+const startCue = parseInt(params.get('cue'));
+goCue(Number.isFinite(startCue) ? startCue - 1 : 0);
+if (params.get('calib')) openWizard((parseInt(params.get('calib')) || 1) - 1);
+else if (Number.isFinite(startCue)) hideMenu();
+else showMenu();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
