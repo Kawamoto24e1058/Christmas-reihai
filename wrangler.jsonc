@@ -1,0 +1,11 @@
+{
+  
+  "name": "christmas-reihai",
+  "compatibility_date": "2026-12-03",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "projection"
+  }
+}
