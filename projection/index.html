@@ -68,9 +68,11 @@
   <div class="card">
     <h1>クリスマス燭火礼拝 プロジェクション</h1>
     <p>この画面を<b>プロジェクターに映した状態</b>で、上から順に進めてください。</p>
-    <button class="step-btn" id="sFull"><span class="num">1</span><span>全画面にする<small>このウィンドウをプロジェクター側の画面に移してから押します</small></span></button>
-    <button class="step-btn" id="sSetup"><span class="num">2</span><span>映す位置を壁に合わせる<small>5つのステップで案内します（初回・会場で1回だけ）</small></span></button>
-    <button class="step-btn primary" id="sShow"><span class="num">3</span><span>本番を始める<small>手元用の「操作パネル」が別ウィンドウで開きます</small></span></button>
+    <button class="step-btn" id="sPanel"><span class="num">1</span><span>操作パネルを開く<small>別ウィンドウで開くので、<b>手元のパソコン画面</b>に置きます。<b>全画面にする前に</b>押してください</small></span></button>
+    <button class="step-btn" id="sFull"><span class="num">2</span><span>全画面にする<small>このウィンドウをプロジェクター側の画面に移してから押します</small></span></button>
+    <button class="step-btn" id="sSetup"><span class="num">3</span><span>映す位置を壁に合わせる<small>5つのステップで案内します（初回・会場で1回だけ）</small></span></button>
+    <button class="step-btn primary" id="sShow"><span class="num">4</span><span>本番を始める<small>以後は操作パネルの「次へ」で進めます</small></span></button>
+    <p class="status">操作パネルがこの画面の<b>タブ</b>として開いてしまったら、タブをつかんでウィンドウの外へドラッグし、別ウィンドウにしてください。</p>
     <div class="status" id="sStatus"></div>
   </div>
 </div>
@@ -1702,17 +1704,37 @@ fImport.onchange = async e => {
 /* =========================================================
    起動メニュー
    ========================================================= */
+function panelConnected() { return now() - panelSeen < 3; }
 function showMenu() {
   document.body.classList.remove('show', 'calib'); document.body.classList.add('menu');
-  $('sStatus').innerHTML = CFG.configured
-    ? '<span class="ok">✓ 位置合わせは保存されています。</span> 会場やプロジェクターの位置が同じなら、2 は飛ばして 3 へ進めます。'
-    : '<span class="warn">● まだ位置合わせをしていません。</span> まず 2 を行ってください。';
+  refreshMenuStatus();
 }
-function hideMenu() { document.body.classList.remove('menu'); document.body.classList.add('show'); }
+function refreshMenuStatus() {
+  if (!document.body.classList.contains('menu')) return;
+  $('sStatus').innerHTML =
+    (panelConnected()
+      ? '<div><span class="ok">✓ 操作パネルとつながっています。</span></div>'
+      : '<div><span class="warn">● 操作パネルがまだ開いていません。</span> 1 を押してください。</div>') +
+    (CFG.configured
+      ? '<div><span class="ok">✓ 位置合わせは保存されています。</span> 会場やプロジェクターの位置が同じなら 3 は飛ばせます。</div>'
+      : '<div><span class="warn">● まだ位置合わせをしていません。</span> 3 を行ってください。</div>');
+}
+function hideMenu() { document.body.classList.remove('menu'); document.body.classList.add('show'); sendState(); }
 function startShow() {
-  hideMenu(); goCue(0); openControl();
-  toast('本番モードです。操作パネル（別ウィンドウ）の「次へ」で進めます。', 4000);
+  hideMenu(); goCue(0);
+  if (panelConnected()) toast('本番モードです。操作パネルの「次へ」で進めます。', 4000);
+  else toast('操作パネルがつながっていません。Esc でメニューに戻り、全画面を解除してから 1 を押してください。（キーボードの → でも進められます）', 7000);
 }
+function openPanelWindow() {
+  if (document.fullscreenElement) {
+    toast('全画面のままだと操作パネルがタブとして開いてしまいます。いったん全画面を解除してから開いてください。', 6000);
+    document.exitFullscreen();
+    return;
+  }
+  const w = window.open(location.pathname + '?panel', 'chapel_panel', 'popup=yes,width=880,height=940');
+  if (!w) toast('操作パネルが開けませんでした。アドレスバー右端の「ポップアップをブロック」から許可して、もう一度押してください。', 7000);
+}
+$('sPanel').onclick = openPanelWindow;
 $('sFull').onclick = () => { document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); };
 $('sSetup').onclick = () => openWizard(0);
 $('sShow').onclick = startShow;
@@ -1724,41 +1746,88 @@ function toast(msg, ms = 2500) {
 }
 
 /* =========================================================
-   HUD / 操作パネル（別ウィンドウ）
+   プロジェクター画面 ⇔ 操作パネル の通信
+   操作パネルは同じURLに ?panel をつけた別ウィンドウ。
+   BroadcastChannel で命令と状態をやり取りする。
    ========================================================= */
+const IS_PANEL = params.has('panel');
+const bc = ('BroadcastChannel' in window) ? new BroadcastChannel('chapel-projection') : null;
+let panelSeen = -99;
+
 function updateHud() {
   $('hud').textContent = `${cueIndex + 1}/${CUES.length}  ${CUES[cueIndex].label}${blackout ? '  [暗転中]' : ''}`;
 }
-let ctrl = null, pctx = null;
-function openControl() {
-  if (ctrl && !ctrl.closed) { ctrl.focus(); return; }
-  ctrl = window.open('', 'chapel_control', 'width=760,height=900');
-  if (!ctrl) { toast('操作パネルが開けませんでした。ブラウザのポップアップを許可して、もう一度「本番を始める」を押してください。', 6000); showMenu(); return; }
-  const d = ctrl.document;
-  d.open();
-  d.write(`<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>操作パネル</title><style>
-    *{box-sizing:border-box}
-    body{margin:0;background:#111319;color:#e8e8ee;font:14px -apple-system,"Hiragino Sans",sans-serif;display:flex;height:100vh}
-    #side{width:300px;padding:14px;border-right:1px solid #2a2f40;display:flex;flex-direction:column;gap:10px;overflow:auto}
+function updateControl() { if (IS_PANEL) renderPanel(); else sendState(); }
+function toggleBlackout() { blackout = !blackout; updateHud(); updateControl(); }
+
+/* ---- プロジェクター側 ---- */
+function sendState() {
+  if (!bc || IS_PANEL || !cur) return;
+  bc.postMessage({
+    type: 'state', cueIndex, blackout, brightness: CFG.brightness, elapsed: now() - cur.t0,
+    hidden: document.hidden, menu: document.body.classList.contains('menu'), calib,
+  });
+}
+if (bc && !IS_PANEL) {
+  bc.onmessage = e => {
+    const m = e.data; if (!m) return;
+    panelSeen = now();
+    if (m.type === 'ping') { sendState(); refreshMenuStatus(); return; }
+    if (m.type !== 'cmd') return;
+    if (calib && ['next', 'prev', 'go'].includes(m.cmd)) return;
+    if (document.body.classList.contains('menu') && ['next', 'prev', 'go'].includes(m.cmd)) hideMenu();
+    switch (m.cmd) {
+      case 'next': goCue(cueIndex + 1); break;
+      case 'prev': goCue(cueIndex - 1); break;
+      case 'go': goCue(m.v); break;
+      case 'blackout': toggleBlackout(); break;
+      case 'gloria': gloria(); break;
+      case 'bright': CFG.brightness = clamp(+m.v, 0.1, 1); saveConfig(); break;
+      case 'calib': openWizard(0); break;
+    }
+    sendState();
+  };
+  setInterval(() => { sendState(); refreshMenuStatus(); }, 1000);
+  document.addEventListener('visibilitychange', sendState);
+}
+
+/* ---- 操作パネル側 ---- */
+let pctx = null, lastState = null, stateSeen = -99, synced = false;
+function cmd(c, v) { if (bc) bc.postMessage({ type: 'cmd', cmd: c, v }); }
+function buildPanel() {
+  document.title = '操作パネル';
+  document.body.className = 'panel';
+  const st = document.createElement('style');
+  st.textContent = `
+    body.panel{cursor:default}
+    body.panel #stage,body.panel #ui,body.panel #start,body.panel #panel,body.panel #hud{display:none!important}
+    #ctl{position:fixed;inset:0;display:flex;background:#111319;color:#e8e8ee;font-size:14px}
+    #ctl *{box-sizing:border-box}
+    #side{width:310px;padding:14px;border-right:1px solid #2a2f40;display:flex;flex-direction:column;gap:10px;overflow:auto}
     #list{flex:1;overflow:auto;padding:10px 12px}
     .box{background:#1b1f2c;border-radius:10px;padding:10px 12px}
     .cap{font-size:11px;color:#8890a8;letter-spacing:.05em}
     #nowL{font-size:17px;font-weight:700;margin:2px 0}
     #nextL{font-size:14px;margin:2px 0}
     .when{font-size:12.5px;color:#ffd56a}
-    button{background:#2b3044;color:#e8e8ee;border:1px solid #4a5170;border-radius:8px;padding:10px;font-size:14px;cursor:pointer;font-family:inherit}
-    button:hover{background:#3b4260}
-    #nx{padding:18px;font-size:19px;font-weight:700;background:#3c4fb0;border-color:#6b7cff}
-    #bk.on{background:#8a2c2c;border-color:#d55}
+    #ctl button{background:#2b3044;color:#e8e8ee;border:1px solid #4a5170;border-radius:8px;padding:10px;font-size:14px;cursor:pointer}
+    #ctl button:hover{background:#3b4260}
+    #nx{padding:18px!important;font-size:19px!important;font-weight:700;background:#3c4fb0!important;border-color:#6b7cff!important}
+    #bk.on{background:#8a2c2c!important;border-color:#d55!important}
     .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-    canvas{width:100%;background:#000;border-radius:8px;border:1px solid #2a2f40}
+    #pv{width:100%;background:#000;border-radius:8px;border:1px solid #2a2f40}
+    #conn{border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6}
+    #conn.good{background:#16301f;color:#8ff0b0}#conn.warn{background:#3a3115;color:#ffd56a}#conn.bad{background:#401a1a;color:#ffb0b0}
     .grp{margin:14px 0 4px;font-size:12px;color:#9fb4ff;font-weight:700}
     .cue{padding:7px 9px;border-radius:8px;cursor:pointer;display:flex;gap:8px;border:1px solid transparent;align-items:baseline}
     .cue:hover{background:#1d2130}.cue.on{background:#2c3555;border-color:#6b7cff}.cue.done{opacity:.5}
     .n{color:#8890a8;width:22px;text-align:right;flex:none}.s{color:#8890a8;margin-left:auto;font-size:11px;white-space:nowrap}
     .help{font-size:12px;color:#8890a8;line-height:1.6}
-    input[type=range]{width:100%}</style></head>
-    <body><div id="side">
+    #br{width:100%}`;
+  document.head.appendChild(st);
+  const d = document.createElement('div'); d.id = 'ctl';
+  d.innerHTML = `<div id="side">
+      <div id="conn" class="warn">プロジェクター画面を探しています…</div>
       <canvas id="pv" width="270" height="486"></canvas>
       <div class="box"><div class="cap">いま映している場面</div><div id="nowL"></div></div>
       <div class="box"><div class="cap">次の場面</div><div id="nextL"></div><div class="when" id="nextW"></div></div>
@@ -1767,49 +1836,73 @@ function openControl() {
       <button id="gl">✦ きらめき（「グロリア」「主は来ませり」で）</button>
       <div class="box"><div class="cap">明るさ</div><input id="br" type="range" min="0.1" max="1" step="0.01"></div>
       <button id="cal">位置を合わせ直す</button>
-      <div class="help">・黄色の文字のタイミングで「次へ」を押します。<br>・一覧の場面をクリックすると、そこへ飛べます。<br>・キーボードの → / ← / B（暗転）/ G（きらめき）も使えます。<br>・プロジェクター側のウィンドウは全画面のままにしておいてください。</div>
-    </div><div id="list"></div></body></html>`);
-  d.close();
-  const list = d.getElementById('list');
+      <div class="help">・黄色の文字のタイミングで「次へ」を押します。<br>・一覧の場面をクリックすると、そこへ飛べます。<br>・キーボードの → / ← / B（暗転）/ G（きらめき）も使えます。<br>・<b>この操作パネルは手元の画面に</b>、プロジェクター画面は全画面のままにしておいてください。</div>
+    </div><div id="list"></div>`;
+  document.body.appendChild(d);
+  const list = $('list');
   CUES.forEach((c, i) => {
-    if (c.group) { const g = d.createElement('div'); g.className = 'grp'; g.textContent = c.group; list.appendChild(g); }
-    const el = d.createElement('div'); el.className = 'cue'; el.dataset.i = i;
+    if (c.group) { const g = document.createElement('div'); g.className = 'grp'; g.textContent = c.group; list.appendChild(g); }
+    const el = document.createElement('div'); el.className = 'cue'; el.dataset.i = i;
     el.innerHTML = `<span class="n">${i + 1}</span><span></span><span class="s">スライド ${c.slide}</span>`;
     el.children[1].textContent = c.label;
     el.title = '押すタイミング：' + c.when;
-    el.onclick = () => goCue(i);
+    el.onclick = () => cmd('go', i);
     list.appendChild(el);
   });
-  d.getElementById('nx').onclick = () => goCue(cueIndex + 1);
-  d.getElementById('pr').onclick = () => goCue(cueIndex - 1);
-  d.getElementById('bk').onclick = () => toggleBlackout();
-  d.getElementById('gl').onclick = () => gloria();
-  d.getElementById('cal').onclick = () => { if (ctrl.confirm('本番の映像を止めて、位置合わせの画面を壁に映します。よろしいですか？')) { window.focus(); openWizard(0); } };
-  const br = d.getElementById('br'); br.value = CFG.brightness;
-  br.oninput = () => { CFG.brightness = parseFloat(br.value); saveConfig(); };
-  d.addEventListener('keydown', onKey);
-  pctx = d.getElementById('pv').getContext('2d');
-  updateControl();
+  $('nx').onclick = () => cmd('next');
+  $('pr').onclick = () => cmd('prev');
+  $('bk').onclick = () => cmd('blackout');
+  $('gl').onclick = () => { cmd('gloria'); gloria(); };
+  $('cal').onclick = () => { if (confirm('本番の映像を止めて、位置合わせの画面を壁に映します。よろしいですか？')) cmd('calib'); };
+  $('br').oninput = () => { CFG.brightness = parseFloat($('br').value); cmd('bright', CFG.brightness); };
+  pctx = $('pv').getContext('2d');
+  if (!bc) { $('conn').className = 'bad'; $('conn').textContent = 'このブラウザは操作パネルに対応していません。Google Chrome で開いてください。'; return; }
+  bc.onmessage = e => {
+    const m = e.data; if (!m || m.type !== 'state') return;
+    lastState = m; stateSeen = now();
+    if (!synced || m.cueIndex !== cueIndex) { goCue(m.cueIndex); cur.t0 = now() - m.elapsed; synced = true; }
+    blackout = m.blackout; CFG.brightness = m.brightness;
+    renderPanel();
+  };
+  // 位置合わせが変わったらプレビューにも反映
+  addEventListener('storage', e => {
+    if (e.key !== STORE_KEY || !e.newValue) return;
+    try { CFG = Object.assign(defaultConfig(), JSON.parse(e.newValue)); rebuildMask(); } catch (err) {}
+  });
+  setInterval(() => { cmd && bc.postMessage({ type: 'ping' }); renderPanel(); }, 1000);
+  bc.postMessage({ type: 'ping' });
 }
-function updateControl() {
-  if (!ctrl || ctrl.closed) return;
-  const d = ctrl.document;
-  d.querySelectorAll('.cue').forEach(el => { const i = +el.dataset.i; el.classList.toggle('on', i === cueIndex); el.classList.toggle('done', i < cueIndex); });
-  const on = d.querySelector('.cue.on'); if (on) on.scrollIntoView({ block: 'center' });
-  const set = (id, v) => { const el = d.getElementById(id); if (el) el.textContent = v; };
+function renderPanel() {
+  if (!IS_PANEL || !$('ctl')) return;
+  document.querySelectorAll('.cue').forEach(el => { const i = +el.dataset.i; el.classList.toggle('on', i === cueIndex); el.classList.toggle('done', i < cueIndex); });
+  const on = document.querySelector('.cue.on');
+  if (on && renderPanel.lastOn !== cueIndex) { on.scrollIntoView({ block: 'center' }); renderPanel.lastOn = cueIndex; }
   const c = CUES[cueIndex], n = CUES[cueIndex + 1];
-  set('nowL', `${cueIndex + 1}. ${c.label}${blackout ? '（暗転中）' : ''}`);
-  set('nextL', n ? `${cueIndex + 2}. ${n.label}` : '（最後です）');
-  set('nextW', n ? `押すタイミング：${n.when}` : '');
-  const bk = d.getElementById('bk'); if (bk) { bk.classList.toggle('on', blackout); bk.textContent = blackout ? '暗転中（解除）' : '暗転'; }
-  const br = d.getElementById('br'); if (br) br.value = CFG.brightness;
+  $('nowL').textContent = `${cueIndex + 1}. ${c.label}${blackout ? '（暗転中）' : ''}`;
+  $('nextL').textContent = n ? `${cueIndex + 2}. ${n.label}` : '（最後です）';
+  $('nextW').textContent = n ? `押すタイミング：${n.when}` : '';
+  $('bk').classList.toggle('on', blackout); $('bk').textContent = blackout ? '暗転中（解除）' : '暗転';
+  if (document.activeElement !== $('br')) $('br').value = CFG.brightness;
+  const conn = $('conn'), s = lastState;
+  if (now() - stateSeen > 3) {
+    conn.className = 'bad';
+    conn.innerHTML = '✕ プロジェクター画面とつながっていません。<br>プロジェクター側のウィンドウ（同じURLで、末尾に ?panel がないもの）が開いているか確認してください。';
+  } else if (s.hidden) {
+    conn.className = 'bad';
+    conn.innerHTML = '⚠ プロジェクター画面が隠れていて、映像が止まっています。<br>この操作パネルがプロジェクター画面と<b>同じウィンドウのタブ</b>になっていたら、タブをつかんで<b>ウィンドウの外へドラッグ</b>し、別ウィンドウにしてください。';
+  } else if (s.calib) {
+    conn.className = 'warn'; conn.textContent = 'プロジェクター側は「位置合わせ」中です。終わると本番に戻ります。';
+  } else if (s.menu) {
+    conn.className = 'warn'; conn.textContent = 'プロジェクター側はメニュー表示中です。「次へ」を押すと本番が始まります。';
+  } else {
+    conn.className = 'good'; conn.textContent = '✓ プロジェクター画面とつながっています';
+  }
 }
 function drawPreview() {
-  if (!ctrl || ctrl.closed || !pctx) return;
+  if (!IS_PANEL || !pctx) return;
   pctx.fillStyle = '#000'; pctx.fillRect(0, 0, 270, 486);
   pctx.drawImage(stage, 0, 0, 270, 486);
 }
-function toggleBlackout() { blackout = !blackout; updateHud(); updateControl(); }
 
 /* =========================================================
    キー操作
@@ -1817,6 +1910,11 @@ function toggleBlackout() { blackout = !blackout; updateHud(); updateControl(); 
 function onKey(e) {
   const k = e.key;
   if (e.target && e.target.tagName === 'INPUT') return;
+  if (IS_PANEL) {
+    const map = { ArrowRight: 'next', ' ': 'next', PageDown: 'next', Enter: 'next', ArrowLeft: 'prev', PageUp: 'prev', b: 'blackout', B: 'blackout', '.': 'blackout', g: 'gloria', G: 'gloria' };
+    if (map[k]) { cmd(map[k]); if (map[k] === 'gloria') gloria(); e.preventDefault(); }
+    return;
+  }
   if (calib) {
     if (k.startsWith('Arrow')) {
       const s = e.shiftKey || !fine ? 10 : 1;
@@ -1842,7 +1940,7 @@ function onKey(e) {
     case 'c': case 'C': openWizard(0); break;
     case 'Escape': showMenu(); break;
     case 'f': case 'F': toggleFull(); break;
-    case 'o': case 'O': openControl(); break;
+    case 'o': case 'O': openPanelWindow(); break;
     case 'l': case 'L': document.body.classList.toggle('hud'); break;
   }
 }
@@ -1858,8 +1956,10 @@ addEventListener('resize', resizeUI);
 /* 起動 */
 resizeUI(); updateWarp(); rebuildMask();
 const startCue = parseInt(params.get('cue'));
-goCue(Number.isFinite(startCue) ? startCue - 1 : 0);
-if (params.get('calib')) openWizard((parseInt(params.get('calib')) || 1) - 1);
+if (IS_PANEL) { buildPanel(); goCue(0); }
+else goCue(Number.isFinite(startCue) ? startCue - 1 : 0);
+if (IS_PANEL) { /* 操作パネルはメニューなし */ }
+else if (params.get('calib')) openWizard((parseInt(params.get('calib')) || 1) - 1);
 else if (Number.isFinite(startCue)) hideMenu();
 else showMenu();
 requestAnimationFrame(frame);
